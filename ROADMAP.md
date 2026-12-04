@@ -25,9 +25,11 @@ One commit per item.
   lasts for one run, so a failed `daemon-reload` is not retried.
 - `apt` and `dnf` modules.
 - `user_install` force-reinstall flag.
-- Importing one DSL file from another.
+- Importing one DSL file from another. It would register the `atexit` hook twice.
+- `kde_config_if_desktop()` shorthand.
+- Coloured `section()` output.
 
 ## Known issues
 
-- A leftover `shellgen/` directory at the repo root (only `__pycache__`) shadows
-  the package for plain `python3`. Delete it, and run through `uv run`.
+- Paths, names and `kde_config` values are placed in double quotes unescaped, so
+  one containing `"` produces a broken script.
