@@ -56,7 +56,8 @@ def test_dry_run_does_not_install(sandbox, compile_script):
     assert sandbox.calls("pacman") + sandbox.calls("paru") == []
 
 
-@pytest.mark.xfail(strict=True, raises=IndexError, reason="pacman() with no packages crashes")
-def test_empty_package_list(compile_script):
+def test_empty_package_list_is_a_no_op(compile_script):
     pacman()
-    compile_script()
+    aur()
+    out = compile_script()
+    assert "pacman" not in out and "_aur_helper" not in out

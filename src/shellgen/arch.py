@@ -58,9 +58,11 @@ register(
 
 def pacman(*pkgs: str) -> None:
     """Install packages via pacman -S --needed (idempotent)."""
-    _state.add({"type": "pacman", "pkgs": list(pkgs)})
+    if pkgs:  # an empty list, e.g. pacman(*extras), is a no-op
+        _state.add({"type": "pacman", "pkgs": list(pkgs)})
 
 
 def aur(*pkgs: str) -> None:
     """Install AUR packages via paru or yay -S --needed (idempotent)."""
-    _state.add({"type": "aur", "pkgs": list(pkgs)})
+    if pkgs:  # an empty list, e.g. pacman(*extras), is a no-op
+        _state.add({"type": "aur", "pkgs": list(pkgs)})
