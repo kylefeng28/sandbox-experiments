@@ -46,5 +46,6 @@ from shellgen._core import (
 
 from shellgen.kde import kde_config
 from shellgen.systemctl import systemctl
+from shellgen.arch import pacman, aur
 
 atexit.register(_emit)
