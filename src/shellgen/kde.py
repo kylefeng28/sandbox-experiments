@@ -8,10 +8,11 @@ from shellgen._core import _state, block, indent, register
 # ── Bash helper ───────────────────────────────────────────────────────────────
 
 _HELPER_KDE_CONFIG = """\
-# kde_config <file> <group> <key> <value>
+# kde_config <file> <group> <key> <value> [--notify]
 # Idempotently sets a KDE/Qt config key via kwriteconfig6.
+# --notify tells running applications that the key changed.
 kde_config() {
-  local file="$1" group="$2" key="$3" value="$4" current=""
+  local file="$1" group="$2" key="$3" value="$4" notify="${5:-}" current=""
   if command -v kreadconfig6 >/dev/null 2>&1; then
     current="$(kreadconfig6 --file "$file" --group "$group" --key "$key" 2>/dev/null || true)"
     if [[ "$current" == "$value" ]]; then
@@ -24,7 +25,7 @@ kde_config() {
     CHANGED=true
     return 0
   fi
-  kwriteconfig6 --file "$file" --group "$group" --key "$key" "$value" \\
+  kwriteconfig6 --file "$file" --group "$group" --key "$key" "$value" ${notify:+"$notify"} \\
     || die "could not set $group/$key in $file"
   echo "  $file: set $group/$key"
   CHANGED=true
@@ -118,7 +119,8 @@ def _compile(s: dict, compiler) -> list[str] | None:
     t = s["type"]
     if t == "kde_config":
         f, g, k, v = s["file"], s["group"], s["key"], s["value"]
-        return [f'kde_config "{f}" "{g}" "{k}" "{v}"']
+        notify = " --notify" if s["notify"] else ""
+        return [f'kde_config "{f}" "{g}" "{k}" "{v}"{notify}']
     if t == "kde_shortcut":
         return [f'kde_shortcut "{s["desktop_file"]}" "{s["action"]}" {s["keycode"]}  # {s["shortcut"]}']
     if t == "config_if_desktop":
@@ -174,10 +176,11 @@ def kde_shortcut(desktop_file: str, action: str, shortcut: str) -> None:
                 "shortcut": shortcut, "keycode": _qt_keycode(shortcut)})
 
 
-def kde_config(file: str, group: str, key: str, value: str):
+def kde_config(file: str, group: str, key: str, value: str, *, notify: bool = False):
     """Idempotently set a KDE/Qt config key via kwriteconfig6.
 
+    notify=True passes --notify so running applications pick up the change.
     Returns a handle usable with if_changed().
     """
-    return _state.add({"type": "kde_config", "file": file,
-                       "group": group, "key": key, "value": value})
+    return _state.add({"type": "kde_config", "file": file, "group": group,
+                       "key": key, "value": value, "notify": notify})

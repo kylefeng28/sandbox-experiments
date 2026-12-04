@@ -61,9 +61,9 @@ Layout=
 # --- Caps/Escape remap --------------------------------------------------------
 
 section("Caps/Escape remap")
-kde_config("kxkbrc", "Layout", "Options",          "caps:escape_shifted_capslock,compose:ralt")
-kde_config("kxkbrc", "Layout", "ResetOldOptions",  "true")
-kde_config("kxkbrc", "Layout", "Use",              "true")
+kde_config("kxkbrc", "Layout", "Options",          "caps:escape_shifted_capslock,compose:ralt", notify=True)
+kde_config("kxkbrc", "Layout", "ResetOldOptions",  "true", notify=True)
+kde_config("kxkbrc", "Layout", "Use",              "true", notify=True)
 
 # --- Reload -------------------------------------------------------------------
 

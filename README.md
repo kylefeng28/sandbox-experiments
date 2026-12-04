@@ -54,6 +54,7 @@ with on_host("laptop", "tower"): ...       # only on these machines
 ```python
 from shellgen import *   # kde_config is re-exported by default
 kde_config(file, group, key, value)        # idempotent kwriteconfig6
+kde_config(file, group, key, value, notify=True)  # also notify running apps
 with config_if_desktop("x.desktop", "pkg"): ...  # skip with a warning if not installed
 kde_shortcut("kitty.desktop", "_launch", "Meta+Return")  # global shortcut
 ```

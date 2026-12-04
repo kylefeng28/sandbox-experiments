@@ -30,11 +30,16 @@ cat "$HOME/kde_${f}_${g}_${k}" 2>/dev/null
 """
 
 _FAKE_KWRITECONFIG = """
-while (($# > 1)); do
-  case "$1" in --file) f="$2" ;; --group) g="$2" ;; --key) k="$2" ;; esac
-  shift 2
+while (($#)); do
+  case "$1" in
+    --file) f="$2"; shift 2 ;;
+    --group) g="$2"; shift 2 ;;
+    --key) k="$2"; shift 2 ;;
+    --notify) shift ;;
+    *) v="$1"; shift ;;
+  esac
 done
-printf '%s' "$1" > "$HOME/kde_${f}_${g}_${k}"
+printf '%s' "$v" > "$HOME/kde_${f}_${g}_${k}"
 """
 
 

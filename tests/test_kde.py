@@ -96,6 +96,14 @@ def test_empty_config_if_desktop_is_valid(compile_script, assert_valid_bash):
     assert_valid_bash(compile_script())
 
 
+@pytest.mark.parametrize("notify", [True, False])
+def test_notify_flag(sandbox, compile_script, notify):
+    kde_config("rc", "G", "K", "v", notify=notify)
+    assert sandbox.run(compile_script()).returncode == 0
+    [call] = sandbox.calls("kwriteconfig6")
+    assert call.endswith(" v --notify" if notify else " v")
+
+
 def test_write_failure_dies(sandbox, compile_script):
     sandbox.fake("kwriteconfig6", "exit 1")
     kde_config("rc", "G", "K", "v")

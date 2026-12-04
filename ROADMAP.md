@@ -10,7 +10,7 @@ One commit per item.
 - [x] `on_host()`: per-host overrides
 - [x] `config_if_desktop()`
 - [x] `kde_shortcut()`
-- [ ] `kde_config(notify=True)`
+- [x] `kde_config(notify=True)`
 - [ ] `git_clone()`
 - [ ] `download()`
 - [ ] `append_line()`
