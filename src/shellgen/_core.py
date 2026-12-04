@@ -534,7 +534,32 @@ import sys
 from pathlib import Path
 
 
+_failed = False
+
+
+def _watch_for_failure() -> None:
+    """Remember whether the DSL script is dying, since atexit runs either way."""
+    original_hook, original_exit = sys.excepthook, sys.exit
+
+    def excepthook(*args):
+        global _failed
+        _failed = True
+        original_hook(*args)
+
+    # SystemExit never reaches excepthook, so sys.exit() is wrapped as well.
+    def exit_(status=None):
+        global _failed
+        if status not in (None, 0):
+            _failed = True
+        original_exit(status)
+
+    sys.excepthook, sys.exit = excepthook, exit_
+
+
 def _emit() -> None:
+    if _failed:
+        print("shellgen: DSL script failed; nothing written", file=sys.stderr)
+        return
     result = _Compiler(_state).compile()
     argv = sys.argv[1:]
     if "-o" in argv:

@@ -36,12 +36,18 @@ def test_module_runner(tmp_path):
     assert 'echo "hi"' in target.read_text()
 
 
-@pytest.mark.xfail(strict=True, reason="atexit still emits a partial script after an exception")
-def test_failed_dsl_emits_nothing(run_python, tmp_path):
+@pytest.mark.parametrize("failure", [
+    "raise RuntimeError('typo')", "import sys; sys.exit('bad config')",
+])
+def test_failed_dsl_emits_nothing(run_python, tmp_path, failure):
     target = tmp_path / "out.sh"
-    result = run_python(SOURCE + "raise RuntimeError('typo')\n", "-o", str(target))
+    result = run_python(SOURCE + failure + "\n", "-o", str(target))
     assert result.returncode != 0
     assert not target.exists()
+
+
+def test_clean_exit_still_emits(run_python):
+    assert 'echo "hi"' in run_python(SOURCE + "import sys; sys.exit(0)\n").stdout
 
 
 @pytest.mark.parametrize("example", EXAMPLES, ids=lambda p: p.name)
