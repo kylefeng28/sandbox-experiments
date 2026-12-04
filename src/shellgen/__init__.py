@@ -54,6 +54,7 @@ from shellgen.kde import kde_config, config_if_desktop, kde_shortcut
 from shellgen.systemctl import systemctl
 from shellgen.arch import pacman, aur
 from shellgen.fetch import git_clone, download
+from shellgen.users import add_user_to_group
 
 _watch_for_failure()
 atexit.register(_emit)

@@ -67,6 +67,12 @@ git_clone(url, dest, depth=None)           # skipped if dest exists
 download(url, dest, mode="")               # curl, skipped if dest exists
 ```
 
+### users module
+
+```python
+add_user_to_group("docker", user="")       # defaults to whoever runs the script
+```
+
 ### systemctl module
 
 ```python

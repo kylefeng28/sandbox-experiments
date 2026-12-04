@@ -14,7 +14,7 @@ One commit per item.
 - [x] `git_clone()`
 - [x] `download()`
 - [x] `append_line()`
-- [ ] `add_user_to_group()`
+- [x] `add_user_to_group()`
 - [ ] `log()`
 
 ## Later
