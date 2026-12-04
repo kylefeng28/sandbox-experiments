@@ -102,6 +102,11 @@ def _bash_dollar_quote(s: str) -> str:
     return "$'" + "".join(table.get(c, c) for c in s) + "'"
 
 
+def _escape_message(s: str) -> str:
+    """Escape text for a double-quoted bash string; $VAR still expands."""
+    return s.replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`")
+
+
 def _section_banner(title: str, width: int = 72) -> str:
     dashes = "-" * max(0, width - len(title) - 7)
     return f"# --- {title} {dashes}"
@@ -382,10 +387,10 @@ class _Compiler:
 
         if t == "section":
             title = s["title"]
-            lines += ["", _section_banner(title), "", f'echo "{title}..."', ""]
+            lines += ["", _section_banner(title), "", f'echo "{_escape_message(title)}..."', ""]
 
         elif t == "echo":
-            lines.append(f'echo "{s["message"]}"')
+            lines.append(f'echo "{_escape_message(s["message"])}"')
 
         elif t == "require_commands":
             cmds = " ".join(s["commands"])

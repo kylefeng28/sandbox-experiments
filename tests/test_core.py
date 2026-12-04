@@ -224,10 +224,17 @@ def test_empty_if_changed_is_valid(compile_script, assert_valid_bash, body):
     assert_valid_bash(compile_script())
 
 
-@known_bug("echo() does not escape double quotes")
-def test_echo_preserves_quotes(sandbox, compile_script):
-    echo('say "hi"')
-    assert sandbox.run(compile_script()).stdout == 'say "hi"\n'
+@pytest.mark.parametrize("message", ['say "hi"', "run `prefix+I`", "back\\slash"])
+def test_echo_and_section_are_literal(sandbox, compile_script, message):
+    echo(message)
+    section(message)
+    assert sandbox.run(compile_script()).stdout == f"{message}\n{message}...\n"
+
+
+def test_echo_expands_variables(sandbox, compile_script):
+    var("NAME", "x")
+    echo("name=$NAME")
+    assert sandbox.run(compile_script()).stdout == "name=x\n"
 
 
 @known_bug("content variable names use hash(), which is randomised per process")
