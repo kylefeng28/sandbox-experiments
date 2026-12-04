@@ -2,6 +2,20 @@
 
 Generate idempotent bash setup scripts using a Python DSL.
 
+## Prior art
+
+shellgen is roughly a cross between pyinfra (a Python DSL) and Amber (compiles to
+bash), without needing to be overly complex. The output is one bash script you can
+read, review and run without installing Python on the target.
+
+| Tool | How it differs |
+|---|---|
+| [pyinfra](https://docs.pyinfra.com/en/3.x/operations/files.html) | Also a Python DSL, but runs the operations itself instead of giving you a script to keep |
+| [Amber](https://github.com/amber-lang/Amber) | Also compiles to bash, but is its own language, not Python |
+| [decman](https://github.com/kiviktnm/decman) | Arch only; you declare the system state in Python instead of listing steps |
+| [aconfmgr](https://github.com/CyberShadow/aconfmgr) | Arch only; tracks and restores a system's packages and configuration |
+| [Ansible](https://docs.ansible.com/ansible/4/collections/ansible/builtin/lineinfile_module.html) | YAML playbooks that need Ansible to run; `lineinfile`, `blockinfile` and `ini_file` resemble `lines`, `marked` and `ini` |
+
 ## Usage
 
 ```bash
