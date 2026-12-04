@@ -59,6 +59,13 @@ write_file() {
   CHANGED=true
 }"""
 
+_HELPER_HAVE = """\
+# have <cmd>: true if cmd is on PATH or in common user-level bin dirs
+have() {
+  local PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.mise/shims:$HOME/.opencode/bin"
+  command -v "$1" >/dev/null 2>&1
+}"""
+
 _HELPER_WRITE_ROOT_FILE = """\
 # write_root_file <path> <content>
 # Writes a system file via sudo tee, only if content differs; sets CHANGED=true.
@@ -77,6 +84,7 @@ write_root_file() {
 
 _HELPERS: dict[str, str] = {
     "die":              _HELPER_DIE,
+    "have":             _HELPER_HAVE,
     "kde_config":       _HELPER_KDE_CONFIG,
     "write_file":       _HELPER_WRITE_FILE,
     "write_root_file":  _HELPER_WRITE_ROOT_FILE,
@@ -96,6 +104,7 @@ _STEP_HELPER_NEEDS: dict[str, list[str]] = {
     "systemctl":           ["die"],
     "if_changed":          [],
     "write_root_file":     ["write_root_file"],
+    "user_install":        ["have", "die"],
 }
 
 
@@ -199,6 +208,18 @@ def write_root_file(path: str, content: str, *, content_var: str = "") -> None:
     """Write a system file idempotently via sudo tee (sets CHANGED=true on write)."""
     _state.add({"type": "write_root_file", "path": path,
                  "content": content, "content_var": content_var})
+
+
+def user_install(name: str, cmd: str, check_cmd: str = "") -> None:
+    """Install a user-level tool via cmd, skipping if already installed (via have()).
+
+    check_cmd defaults to name. The install cmd is run via bash -c, so pipelines work.
+    Example:
+        user_install("rustup", "curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y")
+        user_install("mise", "curl -fsSL https://mise.run | sh")
+    """
+    _state.add({"type": "user_install", "name": name, "cmd": cmd,
+                 "check_cmd": check_cmd or name})
 
 
 def run(command: str, *, die_message: str = "command failed") -> None:
@@ -363,6 +384,20 @@ class _Compiler:
             lines += [
                 f"{cvar}={_bash_dollar_quote(content)}",
                 f'write_root_file "{path}" "${{{cvar}}}"',
+            ]
+
+        elif t == "user_install":
+            name = step["name"]
+            check_cmd = step["check_cmd"]
+            cmd_quoted = _bash_dollar_quote(step["cmd"])
+            lines += [
+                f'if have "{check_cmd}"; then',
+                f'  echo "  already installed: {name}"',
+                f"else",
+                f'  echo "Installing {name}..."',
+                f"  bash -c {cmd_quoted} \\",
+                f'    || die "could not install {name}"',
+                f"fi",
             ]
 
         elif t == "run":
