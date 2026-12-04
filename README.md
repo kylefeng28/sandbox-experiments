@@ -6,12 +6,20 @@ Generate idempotent bash setup scripts using a Python DSL.
 
 ```bash
 # Run a DSL file directly (atexit compiles and writes)
-python examples/kde-rdp.py                  # stdout
-python examples/kde-rdp.py -o out.sh        # file + chmod +x
+uv run python examples/kde-rdp.py                  # stdout
+uv run python examples/kde-rdp.py -o out.sh        # file + chmod +x
 
 # Via the runner
-python -m shellgen examples/kde-rdp.py -o out.sh
+uv run python -m shellgen examples/kde-rdp.py -o out.sh
 ```
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+See [ROADMAP.md](ROADMAP.md) for planned work and known issues.
 
 ## DSL API
 
