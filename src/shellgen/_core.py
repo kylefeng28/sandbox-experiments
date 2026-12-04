@@ -162,11 +162,20 @@ write_file() {
 }"""
 
 _HELPER_WRITE_ROOT_FILE = """\
-# write_root_file <path> <content>
-# Writes a system file via sudo tee, only if content differs; sets CHANGED=true.
+# write_root_file <path> <content> [mode] [validate-command]
+# Writes a system file via sudo tee, only if content or mode differs; sets CHANGED=true.
+# The validate command gets a temporary copy as its last argument before install.
 write_root_file() {
-  local path="$1" content="$2"
-  if [[ -f "$path" ]] && [[ "$(cat "$path" 2>/dev/null)" == "$content" ]]; then
+  local path="$1" content="$2" mode="${3:-}" validate="${4:-}"
+  local found=false current="" tmp check
+  # Some targets (e.g. in /etc/sudoers.d) are only visible to root.
+  if [[ -r "$path" ]]; then
+    found=true current="$(cat "$path")"
+  elif sudo test -f "$path"; then
+    found=true current="$(sudo cat "$path")"
+  fi
+  if $found && [[ "$current" == "$content" ]] \\
+    && { [[ -z "$mode" ]] || [[ -n "$(sudo find "$path" -prune -perm "$mode")" ]]; }; then
     echo "  up to date: $path"
     return
   fi
@@ -175,9 +184,19 @@ write_root_file() {
     CHANGED=true
     return 0
   fi
+  if [[ -n "$validate" ]]; then
+    tmp="$(mktemp)"
+    printf '%s\\n' "$content" > "$tmp"
+    read -ra check <<< "$validate"
+    sudo "${check[@]}" "$tmp" || { rm -f "$tmp"; die "validation failed; $path not changed"; }
+    rm -f "$tmp"
+  fi
   sudo mkdir -p "$(dirname "$path")"
   printf '%s\\n' "$content" | sudo tee "$path" >/dev/null \\
     || die "could not write $path"
+  if [[ -n "$mode" ]]; then
+    sudo chmod "$mode" "$path" || die "could not chmod $path"
+  fi
   echo "  wrote $path"
   CHANGED=true
 }"""
@@ -270,10 +289,25 @@ def write_file(path: str, content: str, *, content_var: str = "") -> Change:
                        "content": content, "content_var": content_var})
 
 
-def write_root_file(path: str, content: str, *, content_var: str = "") -> Change:
-    """Write a system file idempotently via sudo tee (sets CHANGED=true on write)."""
-    return _state.add({"type": "write_root_file", "path": path,
-                       "content": content, "content_var": content_var})
+def write_root_file(
+    path: str,
+    content: str,
+    *,
+    content_var: str = "",
+    mode: str = "",
+    validate: str = "",
+    expand: bool = False,
+) -> Change:
+    """Write a system file idempotently via sudo tee (sets CHANGED=true on write).
+
+    mode      permissions to enforce, e.g. "0440"
+    validate  command run with sudo on a temporary copy; nothing is installed
+              if it fails, e.g. "visudo -csf"
+    expand    expand $VAR (and $(...)) in content when the script runs
+    """
+    return _state.add({"type": "write_root_file", "path": path, "content": content,
+                       "content_var": content_var, "mode": mode,
+                       "validate": validate, "expand": expand})
 
 
 def user_install(name: str, cmd: str, check_cmd: str = "") -> None:
@@ -458,10 +492,17 @@ class _Compiler:
             path = s["path"]
             content = s["content"].rstrip("\n")
             cvar = s.get("content_var") or _content_var("_rcontent", path)
-            lines += [
-                f"{cvar}={_bash_dollar_quote(content)}",
-                f'write_root_file "{path}" "${{{cvar}}}"',
-            ]
+            if s["expand"]:
+                # double-quoted: $ stays live, quotes and backticks are literal
+                value = f'"{_escape_message(content)}"'
+            else:
+                value = _bash_dollar_quote(content)
+            call = f'write_root_file "{path}" "${{{cvar}}}"'
+            if s["mode"] or s["validate"]:
+                call += f' "{s["mode"]}"'
+            if s["validate"]:
+                call += f" {_bash_dollar_quote(s['validate'])}"
+            lines += [f"{cvar}={value}", call]
 
         elif t == "user_install":
             name = s["name"]

@@ -5,7 +5,7 @@ One commit per item.
 ## Features
 
 - [x] Per-step change tracking: `cfg = write_file(...)`, `with if_changed(cfg):`
-- [ ] `write_root_file(mode=, validate=, expand=)`
+- [x] `write_root_file(mode=, validate=, expand=)`
 - [ ] `group()`: package groups selectable when the script runs
 - [ ] `on_host()`: per-host overrides
 - [ ] `config_if_desktop()`

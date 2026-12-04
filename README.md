@@ -34,6 +34,7 @@ require_commands("cmd1", "cmd2")           # preflight: die if missing
 require_systemd_unit("unit", message="")   # preflight: die if unit absent
 write_file(path, content, content_var="")  # idempotent file write
 write_root_file(path, content, ...)        # same, via sudo tee
+write_root_file(path, content, mode="0440", validate="visudo -csf", expand=True)
 user_install("name", "curl ... | sh")      # curl installer guarded by have()
 run("cmd", die_message="...")              # cmd || die; dry-run aware
 shell("cmd | pipeline")                    # emit as-is, no die guard

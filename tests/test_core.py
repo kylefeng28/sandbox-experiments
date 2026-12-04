@@ -82,6 +82,36 @@ def test_write_root_file_uses_sudo_and_is_idempotent(sandbox, compile_script):
     assert len(sandbox.calls("sudo")) == before
 
 
+def test_write_root_file_enforces_mode(sandbox, compile_script):
+    target = sandbox.root / "sudoers"
+    write_root_file(str(target), "x", mode="0440")
+    script_text = compile_script()
+    assert sandbox.run(script_text).returncode == 0
+    assert target.stat().st_mode & 0o777 == 0o440
+
+    target.chmod(0o644)
+    assert "wrote" in sandbox.run(script_text).stdout
+    assert target.stat().st_mode & 0o777 == 0o440
+    assert "up to date" in sandbox.run(script_text).stdout
+
+
+@pytest.mark.parametrize("validator, installed", [("grep -q good", True), ("grep -q bad", False)])
+def test_write_root_file_validates_before_installing(sandbox, compile_script, validator, installed):
+    target = sandbox.root / "conf"
+    write_root_file(str(target), "good", validate=validator)
+    result = sandbox.run(compile_script())
+    assert target.exists() is installed
+    assert (result.returncode == 0) is installed
+
+
+def test_write_root_file_expand(sandbox, compile_script):
+    target = sandbox.root / "autologin"
+    var("LOGIN_USER", "alice")
+    write_root_file(str(target), 'User=$LOGIN_USER\nNote="`literal`"', expand=True)
+    assert sandbox.run(compile_script()).returncode == 0
+    assert target.read_text() == 'User=alice\nNote="`literal`"\n'
+
+
 def test_run_dies_with_message(sandbox, compile_script):
     run("false", die_message="boom")
     echo("unreachable")

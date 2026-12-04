@@ -35,12 +35,20 @@ systemctl.enable("sddm.service", now=False)
 
 section("sudo password feedback")
 # Validate a temporary copy first; a broken sudoers file can lock you out of sudo.
-raw("""\
-_sudoers_tmp="$(mktemp)"
-printf '%s\\n' '# Show asterisks' 'Defaults pwfeedback' > "$_sudoers_tmp"
-sudo visudo -csf "$_sudoers_tmp" || die "invalid sudoers snippet"
-sudo install -m 0440 "$_sudoers_tmp" /etc/sudoers.d/00-pwfeedback
-rm -f "$_sudoers_tmp\"""")
+write_root_file(
+    "/etc/sudoers.d/00-pwfeedback",
+    "# Show asterisks\nDefaults pwfeedback",
+    mode="0440",
+    validate="visudo -csf",
+)
+
+section("SDDM autologin")
+var("AUTOLOGIN_USER", "${SUDO_USER:-${USER:-$(logname)}}")
+write_root_file(
+    "/etc/sddm.conf.d/10-autologin.conf",
+    "[Autologin]\nUser=$AUTOLOGIN_USER\nSession=plasma",
+    expand=True,
+)
 
 section("Lock screen on start")
 write_root_file("/etc/xdg/kscreenlockerrc", "[Daemon]\nLockOnStart=true")
