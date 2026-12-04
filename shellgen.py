@@ -6,9 +6,10 @@ shellgen - Python DSL that compiles to idempotent bash setup scripts
 from __future__ import annotations
 
 import atexit
+import contextlib
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Generator
 
 # -- Bash helper snippets ------------------------------------------------------
 _SEPARATOR = """\
@@ -75,6 +76,7 @@ _STEP_HELPER_NEEDS: dict[str, list[str]] = {
     "write_file":          ["write_file"],
     "run":                 ["die"],
     "systemctl":           ["die"],
+    "if_changed":          [],
 }
 
 
@@ -120,16 +122,19 @@ def _indent(lines: list[str], n: int = 2) -> list[str]:
 def script(
     description: str = "",
     shebang: str = "#!/usr/bin/env bash",
+    dry_run: bool = False,
     **_ignored: Any,
 ) -> None:
     """Set script-level metadata (call once at the top).
 
-    Unknown keyword arguments are silently ignored for forward-compatibility
-    (e.g. idempotent_note, source_prelude used in some examples).
+    dry_run=True emits a getopts -n flag parser; run() calls become dry-run
+    aware. Unknown keyword arguments are silently ignored for forward-
+    compatibility (e.g. idempotent_note, source_prelude used in some examples).
     """
     _state.meta.update(
         description=description,
         shebang=shebang,
+        dry_run=dry_run,
     )
 
 
@@ -198,6 +203,31 @@ def raw(bash: str) -> None:
     _state.add({"type": "raw", "bash": bash})
 
 
+@contextlib.contextmanager
+def if_changed() -> Generator[None, None, None]:
+    """Context manager: wrap steps in 'if $CHANGED; then ... fi'.
+
+    Use to run follow-up actions (daemon-reload, service restart) only when
+    something actually changed in earlier steps.
+
+    Example:
+        with if_changed():
+            run("systemctl --user daemon-reload")
+    """
+    _state._stack.append([])
+    try:
+        yield
+    finally:
+        children = _state._stack.pop()
+        _state.add({"type": "if_changed", "steps": children})
+
+
+def run_if_changed(cmd: str, die_message: str = "command failed") -> None:
+    """Sugar for: with if_changed(): run(cmd)."""
+    with if_changed():
+        run(cmd, die_message=die_message)
+
+
 class _Systemctl:
     """Singleton DSL object for systemd unit management.
 
@@ -252,10 +282,15 @@ class _Compiler:
                     self._helpers.add(dep)
 
     def _scan(self, steps: list[dict]) -> None:
+        _CHANGED_SETTERS = {"kde_config", "write_file", "write_root_file", "if_changed"}
         for step in steps:
             t = step.get("type", "")
             for h in _STEP_HELPER_NEEDS.get(t, []):
                 self._need(h)
+            if t in _CHANGED_SETTERS:
+                self._needs_changed = True
+            if t == "if_changed":
+                self._scan(step.get("steps", []))
 
     def _step(self, step: dict) -> list[str]:
         t = step["type"]
@@ -300,11 +335,21 @@ class _Compiler:
             cmd = step["command"].strip()
             msg = step["die_message"]
             cmd_lines = cmd.splitlines()
-            if len(cmd_lines) == 1:
-                lines += [f"{cmd} \\", f'  || die "{msg}"']
+            if self.state.meta.get("dry_run"):
+                if len(cmd_lines) == 1:
+                    run_body = [f"{cmd} \\", f'  || die "{msg}"']
+                else:
+                    run_body = cmd_lines[:-1] + [cmd_lines[-1] + " \\",
+                                                  f'  || die "{msg}"']
+                lines += ["if ! $DRY_RUN; then"]
+                lines += _indent(run_body, 2)
+                lines += [f'else', f'  echo "[dry-run] {msg}"', "fi"]
             else:
-                lines += cmd_lines[:-1]
-                lines += [cmd_lines[-1] + " \\", f'  || die "{msg}"']
+                if len(cmd_lines) == 1:
+                    lines += [f"{cmd} \\", f'  || die "{msg}"']
+                else:
+                    lines += cmd_lines[:-1]
+                    lines += [cmd_lines[-1] + " \\", f'  || die "{msg}"']
 
         elif t == "mkdir":
             lines.append(f'mkdir -p "{step["path"]}"')
@@ -322,6 +367,12 @@ class _Compiler:
                 f"systemctl{user_flag} {action}{now_flag}{unit_arg} \\",
                 f'  || die "{msg} failed"',
             ]
+
+        elif t == "if_changed":
+            lines += ["if $CHANGED; then"]
+            for child in step["steps"]:
+                lines += _indent(self._step(child), 2)
+            lines += ["fi"]
 
         elif t == "shell":
             lines.append(step["cmd"].rstrip())
@@ -351,6 +402,18 @@ class _Compiler:
         out.append(_HEADER_STRICT_MODE)
         out.append("")
 
+        if meta.get("dry_run"):
+            out += [
+                "DRY_RUN=false",
+                'while getopts ":n" opt; do',
+                '  case "$opt" in',
+                "    n) DRY_RUN=true ;;",
+                "  esac",
+                "done",
+                "shift $((OPTIND - 1))",
+                "",
+            ]
+
         if self._helpers:
             out.append(_HEADER_HELPERS)
             out.append("")
@@ -365,6 +428,10 @@ class _Compiler:
             for v in self.state.variables:
                 prefix = "export " if v.get("export") else ""
                 out.append(f'{prefix}{v["name"]}="{v["value"]}"')
+            out.append("")
+
+        if self._needs_changed:
+            out.append("CHANGED=false")
             out.append("")
 
         for step in self.state.steps:
