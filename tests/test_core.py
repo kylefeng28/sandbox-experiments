@@ -132,6 +132,13 @@ def test_append_line_rejects_multiple_lines():
         append_line("f", "a\nb")
 
 
+def test_log(sandbox, compile_script):
+    var("WHO", "me")
+    log('hi "$WHO" 100%')
+    result = sandbox.run(compile_script())
+    assert result.stdout == '\x1b[1;34m==>\x1b[0m hi "me" 100%\n'
+
+
 def test_run_dies_with_message(sandbox, compile_script):
     run("false", die_message="boom")
     echo("unreachable")

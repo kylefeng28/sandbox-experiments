@@ -15,7 +15,7 @@ One commit per item.
 - [x] `download()`
 - [x] `append_line()`
 - [x] `add_user_to_group()`
-- [ ] `log()`
+- [x] `log()`
 
 ## Later
 

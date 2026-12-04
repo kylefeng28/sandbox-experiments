@@ -30,6 +30,7 @@ from shellgen._core import (
     var,
     section,
     echo,
+    log,
     require_commands,
     require_systemd_unit,
     write_file,

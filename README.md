@@ -30,6 +30,7 @@ script("description", dry_run=False)       # dry_run adds -n (raw/shell still ru
 var("NAME", "value", export=False)         # top-level bash variable
 section("title")                           # banner + echo
 echo("message")                            # plain echo
+log("message")                             # coloured ==> announcement
 require_commands("cmd1", "cmd2")           # preflight: die if missing
 require_systemd_unit("unit", message="")   # preflight: die if unit absent
 write_file(path, content, content_var="")  # idempotent file write

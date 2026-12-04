@@ -142,6 +142,10 @@ die() {
   exit 1
 }"""
 
+_HELPER_LOG = """\
+# log <message>: highlighted step announcement
+log() { printf '\\033[1;34m==>\\033[0m %s\\n' "$*"; }"""
+
 _HELPER_WRITE_FILE = """\
 # write_file <path> <content>
 # Writes file only if content differs; sets CHANGED=true when it writes.
@@ -235,6 +239,7 @@ register(
     helpers={
         "die":             _HELPER_DIE,
         "have":            _HELPER_HAVE,
+        "log":             _HELPER_LOG,
         "write_file":      _HELPER_WRITE_FILE,
         "write_root_file": _HELPER_WRITE_ROOT_FILE,
         "append_line":     _HELPER_APPEND_LINE,
@@ -250,6 +255,7 @@ register(
         "write_file":           ["write_file"],
         "write_root_file":      ["write_root_file"],
         "append_line":          ["append_line"],
+        "log":                  ["log"],
         "run":                  ["die"],
         "user_install":         ["have", "die"],
         "if_changed":           [],
@@ -296,6 +302,11 @@ def section(title: str) -> None:
 def echo(message: str) -> None:
     """Emit a plain echo."""
     _state.add({"type": "echo", "message": message})
+
+
+def log(message: str) -> None:
+    """Announce a step with a coloured ==> prefix. $VAR expands."""
+    _state.add({"type": "log", "message": message})
 
 
 def require_commands(*commands: str) -> None:
@@ -555,6 +566,9 @@ class _Compiler:
 
         elif t == "echo":
             lines.append(f'echo "{_escape_message(s["message"])}"')
+
+        elif t == "log":
+            lines.append(f'log "{_escape_message(s["message"])}"')
 
         elif t == "require_commands":
             cmds = " ".join(s["commands"])
