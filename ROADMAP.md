@@ -9,7 +9,7 @@ One commit per item.
 - [x] `group()`: package groups selectable when the script runs
 - [x] `on_host()`: per-host overrides
 - [x] `config_if_desktop()`
-- [ ] `kde_shortcut()`
+- [x] `kde_shortcut()`
 - [ ] `kde_config(notify=True)`
 - [ ] `git_clone()`
 - [ ] `download()`

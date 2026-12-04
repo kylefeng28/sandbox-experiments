@@ -17,7 +17,9 @@ from shellgen import _core
 # Importing shellgen registers an atexit hook that would print a script after the run.
 atexit.unregister(_core._emit)
 
-_REAL_TOOLS = ["bash", "cat", "chmod", "dirname", "find", "grep", "mkdir", "mktemp", "rm", "tee"]
+_REAL_TOOLS = [
+    "awk", "bash", "cat", "chmod", "cut", "dirname", "find", "grep", "mkdir", "mktemp", "rm", "tee",
+]
 
 _FAKE_KREADCONFIG = """
 while (($#)); do

@@ -21,10 +21,7 @@ require_commands("kwriteconfig6")
 # --- Keyboard shortcuts -------------------------------------------------------
 
 section("Keyboard shortcuts")
-run(
-    '"$(dirname "${BASH_SOURCE[0]}")/set-kde-shortcut.sh" kitty.desktop _launch "Meta+Return"',
-    die_message="could not set kitty shortcut",
-)
+kde_shortcut("kitty.desktop", "_launch", "Meta+Return")
 
 # --- Virtual keyboard (fcitx5) ------------------------------------------------
 

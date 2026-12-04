@@ -49,7 +49,7 @@ from shellgen._core import (
     _watch_for_failure,
 )
 
-from shellgen.kde import kde_config, config_if_desktop
+from shellgen.kde import kde_config, config_if_desktop, kde_shortcut
 from shellgen.systemctl import systemctl
 from shellgen.arch import pacman, aur
 

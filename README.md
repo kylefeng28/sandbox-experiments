@@ -55,6 +55,7 @@ with on_host("laptop", "tower"): ...       # only on these machines
 from shellgen import *   # kde_config is re-exported by default
 kde_config(file, group, key, value)        # idempotent kwriteconfig6
 with config_if_desktop("x.desktop", "pkg"): ...  # skip with a warning if not installed
+kde_shortcut("kitty.desktop", "_launch", "Meta+Return")  # global shortcut
 ```
 
 ### systemctl module

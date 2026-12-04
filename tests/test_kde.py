@@ -1,4 +1,46 @@
+import pytest
+
 from shellgen import *
+
+_FAKE_GDBUS = """
+case "$*" in
+  *allComponents*) echo "([],)" ;;
+  *setShortcutKeys*) keys="${@: -2:1}"; echo "($keys,)" ;;
+esac
+"""
+
+
+@pytest.mark.parametrize("shortcut, keycode", [
+    ("Meta+Return", 0x11000004), ("Meta+1", 0x10000031), ("Ctrl+Alt+F5", 0x0D000034),
+])
+def test_kde_shortcut_registers_and_binds(sandbox, compile_script, shortcut, keycode):
+    apps = sandbox.home / ".local/share/applications"
+    apps.mkdir(parents=True)
+    (apps / "term.desktop").write_text(
+        "[Desktop Entry]\nName=My Term\n\n[Desktop Action new]\nName=New Window\n"
+    )
+    sandbox.fake("gdbus", _FAKE_GDBUS)
+    kde_shortcut("term.desktop", "new", shortcut)
+    result = sandbox.run(compile_script())
+
+    assert result.returncode == 0, result.stderr
+    register_call, bind_call = sandbox.calls("gdbus")[1:]
+    assert "doRegister ['term.desktop', 'new', 'My Term', 'New Window']" in register_call
+    assert f"[([{keycode}, 0, 0, 0],)] 4" in bind_call
+
+
+def test_kde_shortcut_dies_on_unexpected_reply(sandbox, compile_script):
+    sandbox.fake("gdbus", 'echo "([],)"')
+    kde_shortcut("term.desktop", "_launch", "Meta+Return")
+    result = sandbox.run(compile_script())
+    assert result.returncode == 1
+    assert "unexpected result" in result.stderr
+
+
+@pytest.mark.parametrize("shortcut", ["Meta+Nope", "Hyper+A", "Meta", ""])
+def test_kde_shortcut_rejects_unknown_keys(shortcut):
+    with pytest.raises(ValueError):
+        kde_shortcut("term.desktop", "_launch", shortcut)
 
 
 def test_sets_value_then_skips(sandbox, compile_script):
