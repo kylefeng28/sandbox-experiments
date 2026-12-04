@@ -139,6 +139,48 @@ def test_log(sandbox, compile_script):
     assert result.stdout == '\x1b[1;34m==>\x1b[0m hi "me" 100%\n'
 
 
+@pytest.mark.parametrize("value, expected", [
+    ('say "hi"', 'say "hi"'),
+    (r'already \"escaped\"', 'already "escaped"'),
+    ("trailing\\", "trailing\\"),
+    (r"cost \$5", "cost $5"),
+    ('$(printf "%s" "a b")', "a b"),
+    ('${UNSET:-"quoted default"}', "quoted default"),
+    ("$(printf '%s' ')')", ")"),
+    ('$(echo $((1 + 2))) "x"', '3 "x"'),
+])
+def test_var_values(sandbox, compile_script, value, expected):
+    var("V", value)
+    raw('echo "$V"')
+    result = sandbox.run(compile_script())
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == expected + "\n"
+
+
+@pytest.mark.parametrize("message, expected", [
+    ('no "quotes" `here`', 'no "quotes" `here`'),
+    ('got $(printf "%s" "a b")', "got a b"),
+])
+def test_die_messages_and_echo_handle_quotes(sandbox, compile_script, message, expected):
+    echo(message)
+    run("false", die_message=message)
+    result = sandbox.run(compile_script())
+    assert result.stdout == expected + "\n"
+    assert result.stderr == f"error: {expected}\n"
+
+
+def test_require_systemd_unit_message_with_quotes(sandbox, compile_script):
+    sandbox.fake("systemctl", "exit 1")
+    require_systemd_unit("a.service", message='install "a"')
+    assert 'error: install "a"' in sandbox.run(compile_script()).stderr
+
+
+def test_unterminated_substitution_is_a_compile_error(compile_script):
+    var("V", "$(oops")
+    with pytest.raises(ValueError, match="unterminated"):
+        compile_script()
+
+
 def test_run_dies_with_message(sandbox, compile_script):
     run("false", die_message="boom")
     echo("unreachable")

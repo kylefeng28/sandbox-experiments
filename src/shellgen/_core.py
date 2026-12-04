@@ -115,9 +115,64 @@ def _bash_dollar_quote(s: str) -> str:
     return "$'" + "".join(table.get(c, c) for c in s) + "'"
 
 
+def _escape_outside_substitutions(s: str, escape: Callable[[str, int], tuple[str, int]]) -> str:
+    """Apply escape() to the text of a double-quoted bash string, leaving the
+    inside of $(...) and ${...} alone: quotes there are already valid bash.
+
+    escape(s, i) returns the replacement for s[i:] and how much it consumed.
+    """
+    out: list[str] = []
+    stack: list[str] = []  # closing characters of the constructs we are inside
+    i = 0
+    while i < len(s):
+        top = stack[-1] if stack else ""
+        pair = s[i:i + 2]
+        if top and s[i] == "\\":
+            text, used = pair, 2
+        elif pair in ("$(", "${") and (i == 0 or s[i - 1] != "\\" or top):
+            stack.append(")" if pair == "$(" else "}")
+            text, used = pair, 2
+        elif not top:
+            text, used = escape(s, i)
+        else:
+            text, used = s[i], 1
+            if s[i] == top:
+                stack.pop()
+            elif s[i] == '"':
+                stack.append('"')
+            elif s[i] == "(" and top == ")":
+                stack.append(")")
+            elif s[i] == "'" and top == ")" and (end := s.find("'", i + 1)) != -1:
+                text, used = s[i:end + 1], end + 1 - i
+        out.append(text)
+        i += used
+    if stack:
+        raise ValueError(f"unterminated $( or ${{ in {s!r}")
+    return "".join(out)
+
+
 def _escape_message(s: str) -> str:
-    """Escape text for a double-quoted bash string; $VAR still expands."""
-    return s.replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`")
+    """Escape display text: quotes, backslashes and backticks are literal,
+    while $VAR, ${...} and $(...) still expand.
+    """
+    def literal(text: str, i: int) -> tuple[str, int]:
+        c = text[i]
+        return ("\\" + c if c in '\\"`' else c), 1
+
+    return _escape_outside_substitutions(s, literal)
+
+
+def _escape_value(s: str) -> str:
+    """Escape a var() value, which is bash: only keep it from ending the string.
+
+    Backslash escapes and backticks keep their bash meaning.
+    """
+    def keep_open(text: str, i: int) -> tuple[str, int]:
+        if text[i] == "\\":
+            return (text[i:i + 2], 2) if i + 1 < len(text) else ("\\\\", 1)
+        return ('\\"' if text[i] == '"' else text[i]), 1
+
+    return _escape_outside_substitutions(s, keep_open)
 
 
 def _content_var(prefix: str, path: str) -> str:
@@ -597,7 +652,7 @@ class _Compiler:
             unit, msg = s["unit"], s["message"]
             lines += [
                 f'systemctl --user cat "{unit}" >/dev/null 2>&1 \\',
-                f'  || die "{msg}"',
+                f'  || die "{_escape_message(msg)}"',
             ]
 
         elif t == "write_file":
@@ -644,7 +699,7 @@ class _Compiler:
 
         elif t == "run":
             cmd = s["command"].strip()
-            msg = s["die_message"]
+            msg = _escape_message(s["die_message"])
             cmd_lines = cmd.splitlines()
             if len(cmd_lines) == 1:
                 run_body = [f"{cmd} \\", f'  || die "{msg}"']
@@ -721,7 +776,7 @@ class _Compiler:
         if self.state.variables:
             for v in self.state.variables:
                 prefix = "export " if v.get("export") else ""
-                out.append(f'{prefix}{v["name"]}="{v["value"]}"')
+                out.append(f'{prefix}{v["name"]}="{_escape_value(v["value"])}"')
             out.append("")
 
         if self._needs_changed:
