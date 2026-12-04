@@ -74,6 +74,7 @@ _STEP_HELPER_NEEDS: dict[str, list[str]] = {
     "kde_config":          ["kde_config"],
     "write_file":          ["write_file"],
     "run":                 ["die"],
+    "systemctl":           ["die"],
 }
 
 
@@ -197,6 +198,44 @@ def raw(bash: str) -> None:
     _state.add({"type": "raw", "bash": bash})
 
 
+class _Systemctl:
+    """Singleton DSL object for systemd unit management.
+
+    Usage:
+        systemctl.enable("sshd.service")
+        systemctl.enable("sddm.service", now=False)       # no --now
+        systemctl.enable("krdpserver.service", user=True)  # --user
+        systemctl.start("sshd.service")
+        systemctl.stop("krdpserver.service", user=True)
+        systemctl.daemon_reload(user=True)
+    """
+
+    def _emit(self, action: str, unit: str, user: bool, **kwargs: Any) -> None:
+        _state.add({"type": "systemctl", "action": action, "unit": unit,
+                    "user": user, **kwargs})
+
+    def enable(self, unit: str, user: bool = False, now: bool = True) -> None:
+        self._emit("enable", unit, user, now=now)
+
+    def disable(self, unit: str, user: bool = False) -> None:
+        self._emit("disable", unit, user)
+
+    def start(self, unit: str, user: bool = False) -> None:
+        self._emit("start", unit, user)
+
+    def stop(self, unit: str, user: bool = False) -> None:
+        self._emit("stop", unit, user)
+
+    def restart(self, unit: str, user: bool = False) -> None:
+        self._emit("restart", unit, user)
+
+    def daemon_reload(self, user: bool = False) -> None:
+        self._emit("daemon-reload", "", user)
+
+
+systemctl = _Systemctl()
+
+
 # -- Compiler ------------------------------------------------------------------
 
 class _Compiler:
@@ -271,6 +310,18 @@ class _Compiler:
             lines.append(f'mkdir -p "{step["path"]}"')
             if step.get("mode"):
                 lines.append(f'chmod {step["mode"]} "{step["path"]}"')
+
+        elif t == "systemctl":
+            action = step["action"]
+            unit = step["unit"]
+            user_flag = " --user" if step["user"] else ""
+            now_flag = " --now" if action == "enable" and step.get("now") else ""
+            unit_arg = f' "{unit}"' if unit else ""
+            msg = f"systemctl {action} {unit}".strip() if unit else f"systemctl {action}"
+            lines += [
+                f"systemctl{user_flag} {action}{now_flag}{unit_arg} \\",
+                f'  || die "{msg} failed"',
+            ]
 
         elif t == "shell":
             lines.append(step["cmd"].rstrip())
