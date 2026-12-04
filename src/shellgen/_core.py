@@ -15,7 +15,8 @@ from typing import Any, Callable, Generator
 #   helper_deps      - which helpers each helper itself depends on
 #   step_helper_needs - which helpers each step type requires
 #   step_compiler    - fn(step, compiler) → list[str] | None
-#   changed_setters  - step types that set CHANGED=true in the emitted bash
+#   changed_setters  - step types whose helper calls mark_changed; their compiler
+#                      must prefix that call with compiler.flag(step)
 #   dry_run_labels   - step types to skip under -n, with a fn(step) → description
 
 _helpers: dict[str, str] = {}
@@ -51,8 +52,9 @@ def register(
         Return a list of bash lines for the step, or None to pass through
         to the next registered compiler (or raise ValueError if none match).
     changed_setters
-        Step types that may set CHANGED=true in the emitted bash. Used to
-        decide whether to emit ``CHANGED=false`` at the top of the script.
+        Step types that may change something. Their bash helper must report it
+        by calling ``mark_changed`` (list it in helper_deps), and the step
+        compiler must prefix the helper call with ``compiler.flag(step)``.
     dry_run_labels
         Mutating step types, each with a Callable(step) → str. In dry-run mode
         the step is skipped and the description printed instead. Leave out step
@@ -142,6 +144,14 @@ die() {
   exit 1
 }"""
 
+_HELPER_MARK_CHANGED = """\
+# mark_changed: record that something changed. A caller tracking one step names
+# its flag variable in CHANGE_FLAG for the duration of that call.
+mark_changed() {
+  CHANGED=true
+  if [[ -n "${CHANGE_FLAG:-}" ]]; then printf -v "$CHANGE_FLAG" true; fi
+}"""
+
 _HELPER_LOG = """\
 # log <message>: highlighted step announcement
 log() { printf '\\033[1;34m==>\\033[0m %s\\n' "$*"; }"""
@@ -157,13 +167,13 @@ write_file() {
   fi
   if $DRY_RUN; then
     echo "[dry-run] write $path"
-    CHANGED=true
+    mark_changed
     return 0
   fi
   mkdir -p "$(dirname "$path")"
   printf '%s\\n' "$content" > "$path" || die "could not write $path"
   echo "  wrote $path"
-  CHANGED=true
+  mark_changed
 }"""
 
 _HELPER_WRITE_ROOT_FILE = """\
@@ -186,7 +196,7 @@ write_root_file() {
   fi
   if $DRY_RUN; then
     echo "[dry-run] write $path (sudo)"
-    CHANGED=true
+    mark_changed
     return 0
   fi
   if [[ -n "$validate" ]]; then
@@ -203,7 +213,7 @@ write_root_file() {
     sudo chmod "$mode" "$path" || die "could not chmod $path"
   fi
   echo "  wrote $path"
-  CHANGED=true
+  mark_changed
 }"""
 
 _HELPER_APPEND_LINE = """\
@@ -217,7 +227,7 @@ append_line() {
   fi
   if $DRY_RUN; then
     echo "[dry-run] append to $path: $line"
-    CHANGED=true
+    mark_changed
     return 0
   fi
   mkdir -p "$(dirname "$path")"
@@ -225,7 +235,7 @@ append_line() {
   if [[ -s "$path" && -n "$(tail -c 1 "$path")" ]]; then echo >> "$path"; fi
   printf '%s\\n' "$line" >> "$path" || die "could not append to $path"
   echo "  appended to $path"
-  CHANGED=true
+  mark_changed
 }"""
 
 _HELPER_HAVE = """\
@@ -238,6 +248,7 @@ have() {
 register(
     helpers={
         "die":             _HELPER_DIE,
+        "mark_changed":    _HELPER_MARK_CHANGED,
         "have":            _HELPER_HAVE,
         "log":             _HELPER_LOG,
         "write_file":      _HELPER_WRITE_FILE,
@@ -245,9 +256,9 @@ register(
         "append_line":     _HELPER_APPEND_LINE,
     },
     helper_deps={
-        "write_file":      ["die"],
-        "write_root_file": ["die"],
-        "append_line":     ["die"],
+        "write_file":      ["die", "mark_changed"],
+        "write_root_file": ["die", "mark_changed"],
+        "append_line":     ["die", "mark_changed"],
     },
     step_helper_needs={
         "require_commands":     ["die"],
@@ -505,12 +516,16 @@ class _Compiler:
                 self._needs_host = True
             self._scan(s.get("steps", []))
 
+    def flag(self, s: dict) -> str:
+        """Prefix for a step's helper call: names its flag if if_changed() watches it."""
+        name = self._tracked.get(id(s))
+        return f"CHANGE_FLAG={name} " if name else ""
+
     def _step(self, s: dict) -> list[str]:
         lines = self._guarded_step(s)
-        if flag := self._tracked.get(id(s)):
-            # Isolate this step's effect on CHANGED, then restore the script-wide value.
-            lines = ["_was_changed=$CHANGED; CHANGED=false", *lines,
-                     f"if $CHANGED; then {flag}=true; else CHANGED=$_was_changed; fi"]
+        # Without the prefix the flag would stay false and its block never run.
+        if (prefix := self.flag(s)) and not any(prefix in line for line in lines):
+            raise ValueError(f"{s['type']!r} step compiler ignored compiler.flag()")
         return lines
 
     def _guarded_step(self, s: dict) -> list[str]:
@@ -591,7 +606,7 @@ class _Compiler:
             cvar = s.get("content_var") or _content_var("_content", path)
             lines += [
                 f"{cvar}={_bash_dollar_quote(content)}",
-                f'write_file "{path}" "${{{cvar}}}"',
+                f'{self.flag(s)}write_file "{path}" "${{{cvar}}}"',
             ]
 
         elif t == "write_root_file":
@@ -603,7 +618,7 @@ class _Compiler:
                 value = f'"{_escape_message(content)}"'
             else:
                 value = _bash_dollar_quote(content)
-            call = f'write_root_file "{path}" "${{{cvar}}}"'
+            call = f'{self.flag(s)}write_root_file "{path}" "${{{cvar}}}"'
             if s["mode"] or s["validate"]:
                 call += f' "{s["mode"]}"'
             if s["validate"]:
@@ -611,7 +626,7 @@ class _Compiler:
             lines += [f"{cvar}={value}", call]
 
         elif t == "append_line":
-            lines.append(f'append_line "{s["path"]}" {_bash_dollar_quote(s["line"])}')
+            lines.append(f'{self.flag(s)}append_line "{s["path"]}" {_bash_dollar_quote(s["line"])}')
 
         elif t == "user_install":
             name = s["name"]

@@ -251,6 +251,37 @@ def test_tracking_keeps_earlier_global_change(sandbox, compile_script):
     assert "ANY" in lines and "SECOND" not in lines
 
 
+@pytest.mark.parametrize("make_step", [
+    lambda: write_file("f", "x"),
+    lambda: write_root_file("f", "x"),
+    lambda: append_line("f", "x"),
+    lambda: kde_config("rc", "G", "K", "v"),
+    lambda: git_clone("url", "dest"),
+    lambda: download("url", "dest"),
+    lambda: add_user_to_group("docker"),
+], ids=["write_file", "write_root_file", "append_line", "kde_config",
+        "git_clone", "download", "add_user_to_group"])
+def test_every_changing_step_passes_its_flag(compile_script, assert_valid_bash, make_step):
+    with if_changed(make_step()):
+        echo("x")
+    out = compile_script()
+    assert "CHANGE_FLAG=_changed_1 " in out
+    assert "mark_changed()" in out
+    assert_valid_bash(out)
+
+
+def test_compiler_that_ignores_the_flag_is_rejected(compile_script, monkeypatch):
+    monkeypatch.setattr(_core, "_changed_setters", {*_core._changed_setters, "forgetful"})
+    monkeypatch.setattr(_core, "_step_compilers", [
+        *_core._step_compilers,
+        lambda s, c: ["true"] if s["type"] == "forgetful" else None,
+    ])
+    with if_changed(step({"type": "forgetful"})):
+        echo("x")
+    with pytest.raises(ValueError, match="compiler.flag"):
+        compile_script()
+
+
 def test_if_changed_rejects_steps_without_a_handle():
     with pytest.raises(TypeError):
         if_changed(echo("x"))

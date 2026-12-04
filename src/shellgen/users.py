@@ -20,12 +20,12 @@ add_user_to_group() {
   fi
   if $DRY_RUN; then
     echo "[dry-run] add $user to group $group"
-    CHANGED=true
+    mark_changed
     return 0
   fi
   sudo usermod -aG "$group" "$user" || die "could not add $user to group $group"
   echo "  added $user to group $group (log in again to apply)"
-  CHANGED=true
+  mark_changed
 }"""
 
 
@@ -34,7 +34,7 @@ add_user_to_group() {
 def _compile(s: dict, compiler) -> list[str] | None:
     if s["type"] == "add_user_to_group":
         user = f' "{s["user"]}"' if s["user"] else ""
-        return [f'add_user_to_group "{s["group"]}"{user}']
+        return [f'{compiler.flag(s)}add_user_to_group "{s["group"]}"{user}']
     return None
 
 
@@ -42,7 +42,7 @@ def _compile(s: dict, compiler) -> list[str] | None:
 
 register(
     helpers={"add_user_to_group": _HELPER_ADD_USER_TO_GROUP},
-    helper_deps={"add_user_to_group": ["die"]},
+    helper_deps={"add_user_to_group": ["die", "mark_changed"]},
     step_helper_needs={"add_user_to_group": ["add_user_to_group"]},
     step_compiler=_compile,
     changed_setters={"add_user_to_group"},

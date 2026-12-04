@@ -22,13 +22,13 @@ kde_config() {
   fi
   if $DRY_RUN; then
     echo "[dry-run] set $group/$key in $file"
-    CHANGED=true
+    mark_changed
     return 0
   fi
   kwriteconfig6 --file "$file" --group "$group" --key "$key" "$value" ${notify:+"$notify"} \\
     || die "could not set $group/$key in $file"
   echo "  $file: set $group/$key"
-  CHANGED=true
+  mark_changed
 }"""
 
 
@@ -120,7 +120,7 @@ def _compile(s: dict, compiler) -> list[str] | None:
     if t == "kde_config":
         f, g, k, v = s["file"], s["group"], s["key"], s["value"]
         notify = " --notify" if s["notify"] else ""
-        return [f'kde_config "{f}" "{g}" "{k}" "{v}"{notify}']
+        return [f'{compiler.flag(s)}kde_config "{f}" "{g}" "{k}" "{v}"{notify}']
     if t == "kde_shortcut":
         return [f'kde_shortcut "{s["desktop_file"]}" "{s["action"]}" {s["keycode"]}  # {s["shortcut"]}']
     if t == "config_if_desktop":
@@ -142,7 +142,7 @@ def _compile(s: dict, compiler) -> list[str] | None:
 
 register(
     helpers={"kde_config": _HELPER_KDE_CONFIG, "kde_shortcut": _HELPER_KDE_SHORTCUT},
-    helper_deps={"kde_config": ["die"], "kde_shortcut": ["die"]},
+    helper_deps={"kde_config": ["die", "mark_changed"], "kde_shortcut": ["die"]},
     step_helper_needs={"kde_config": ["kde_config"], "kde_shortcut": ["kde_shortcut"]},
     step_compiler=_compile,
     changed_setters={"kde_config"},

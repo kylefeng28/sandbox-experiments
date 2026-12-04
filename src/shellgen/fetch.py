@@ -19,11 +19,11 @@ git_clone() {
   fi
   if $DRY_RUN; then
     echo "[dry-run] clone $url into $dest"
-    CHANGED=true
+    mark_changed
     return 0
   fi
   git clone ${depth:+--depth "$depth"} -- "$url" "$dest" || die "could not clone $url"
-  CHANGED=true
+  mark_changed
 }"""
 
 
@@ -38,7 +38,7 @@ download() {
   fi
   if $DRY_RUN; then
     echo "[dry-run] download $url to $dest"
-    CHANGED=true
+    mark_changed
     return 0
   fi
   mkdir -p "$(dirname "$dest")"
@@ -47,7 +47,7 @@ download() {
   if [[ -n "$mode" ]]; then chmod "$mode" "$dest.part"; fi
   mv "$dest.part" "$dest"
   echo "  downloaded $dest"
-  CHANGED=true
+  mark_changed
 }"""
 
 
@@ -56,10 +56,10 @@ download() {
 def _compile(s: dict, compiler) -> list[str] | None:
     if s["type"] == "git_clone":
         depth = f' {s["depth"]}' if s["depth"] else ""
-        return [f'git_clone "{s["url"]}" "{s["dest"]}"{depth}']
+        return [f'{compiler.flag(s)}git_clone "{s["url"]}" "{s["dest"]}"{depth}']
     if s["type"] == "download":
         mode = f' "{s["mode"]}"' if s["mode"] else ""
-        return [f'download "{s["url"]}" "{s["dest"]}"{mode}']
+        return [f'{compiler.flag(s)}download "{s["url"]}" "{s["dest"]}"{mode}']
     return None
 
 
@@ -67,7 +67,7 @@ def _compile(s: dict, compiler) -> list[str] | None:
 
 register(
     helpers={"git_clone": _HELPER_GIT_CLONE, "download": _HELPER_DOWNLOAD},
-    helper_deps={"git_clone": ["die"], "download": ["die"]},
+    helper_deps={"git_clone": ["die", "mark_changed"], "download": ["die", "mark_changed"]},
     step_helper_needs={"git_clone": ["git_clone"], "download": ["download"]},
     step_compiler=_compile,
     changed_setters={"git_clone", "download"},

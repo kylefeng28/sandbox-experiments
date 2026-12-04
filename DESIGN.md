@@ -166,23 +166,24 @@ DSL functions in one file. Modules call `register()` once at import time:
 ```python
 from shellgen._core import _state, register
 
-_HELPER_FOO = "foo() { ...; }"
+_HELPER_FOO = "foo() { ...; mark_changed; }"  # call mark_changed on a change
 
 def _compile(step, compiler):
     if step["type"] != "foo":
         return None
-    return [f'foo "{step["arg"]}"']
+    # compiler.flag() lets if_changed(handle) track this particular step
+    return [f'{compiler.flag(step)}foo "{step["arg"]}"']
 
 register(
     helpers={"foo": _HELPER_FOO},
-    helper_deps={"foo": ["die"]},
+    helper_deps={"foo": ["die", "mark_changed"]},
     step_helper_needs={"foo": ["foo"]},
     step_compiler=_compile,
-    changed_setters={"foo"},  # if foo sets CHANGED=true in bash
+    changed_setters={"foo"},  # if foo can change something
 )
 
-def foo(arg: str) -> None:
-    _state.add({"type": "foo", "arg": arg})
+def foo(arg: str):
+    return _state.add({"type": "foo", "arg": arg})  # handle for if_changed()
 ```
 
 The `step_compiler` function takes `(step: dict, compiler: _Compiler)` and
