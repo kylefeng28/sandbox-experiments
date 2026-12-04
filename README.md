@@ -1,10 +1,35 @@
-## shellgen
+# shellgen
 
 Generate shell scripts using a Python DSL.
 
 Useful for generating setup scripts, e.g. for setting up dotfiles on a new computer.
 
+## Usage
+```bash
+  # Run directly (DSL file is the entrypoint)
+  python examples/kde-rdp.py > out.sh
+  python examples/kde-rdp.py -o out.sh      # writes + chmod +x
+
+  # Via runner
+  python scriptgen.py examples/kde-rdp.py -o out.sh
+```
+
+## DSL API
+
+- `script(description)` - metadata
+- `var(name, value)` - top-level bash variable
+- `section(title)` - banner + `echo`
+- `require_commands(*cmds)` - preflight die-if-missing
+- `require_systemd_unit(unit, message)` - preflight
+- `kde_config(file, group, key, value)` - idempotent `kwriteconfig6`
+- `write_file(path, content)` - idempotent file write
+- `append_line(path, line)` - idempotent append
+- `run(cmd, die_message)` - `cmd || die`
+- `mkdir(path, mode)` - `mkdir -p` + optional `chmod`
+- `raw(bash)` - verbatim escape hatch
+
 ## Example
+
 ```python
 #!/usr/bin/env python3
 from shellgen import *
@@ -82,6 +107,9 @@ run('systemctl --user enable "$KRDP_UNIT"',
 
 ```bash
 #!/usr/bin/env bash
+
+# Configure KDE Plasma desktop settings
+
 set -euo pipefail
 
 # --- Helpers ----------------------------------------------------------
@@ -107,6 +135,22 @@ kde_config() {
   echo "  $file: set $group/$key"
   CHANGED=true
 }
+
+# write_file <path> <content>
+# Writes file only if content differs; sets CHANGED=true when it writes.
+write_file() {
+  local path="$1" content="$2"
+  if [[ -f "$path" && "$(<"$path")" == "$content" ]]; then
+    echo "  $path: already up to date"
+    return 0
+  fi
+  mkdir -p "$(dirname "$path")"
+  printf '%s\n' "$content" > "$path" || die "could not write $path"
+  echo "  wrote $path"
+  CHANGED=true
+}
+
+# ----------------------------------------------------------------------
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 KRDP_UNIT="app-org.kde.krdpserver.service"
@@ -135,8 +179,8 @@ kde_config kxkbrc Layout Use "true"
 echo "fcitx5 profile..."
 
 mkdir -p "$CONFIG_DIR/fcitx5"
-_fcitx_profile=$'[Groups/0]\nName=Default\nDefault Layout=us\nDefaultIM=keyboard-us\n\n[Groups/0/Items/0]\nName=keyboard-us\nLayout=\n\n[Groups/0/Items/1]\nName=rime\n\nLayout=\n\n[GroupOrder]\n0=Default'
-write_config_file "$CONFIG_DIR/fcitx5/profile" "${_fcitx_profile}"
+_fcitx_profile=$'[Groups/0]\nName=Default\nDefault Layout=us\nDefaultIM=keyboard-us\n\n[Groups/0/Items/0]\nName=keyboard-us\nLayout=\n\n[Groups/0/Items/1]\nName=rime\nLayout=\n\n[GroupOrder]\n0=Default'
+write_file "$CONFIG_DIR/fcitx5/profile" "${_fcitx_profile}"
 
 # --- Reload -----------------------------------------------------------
 
@@ -144,7 +188,6 @@ echo "Reload..."
 
 qdbus6 org.kde.KWin /KWin reconfigure \
   || die "could not reconfigure KWin; log out and back in for the new settings"
-echo "Done."
 
 # --- krdpserver config ------------------------------------------------
 
@@ -152,7 +195,6 @@ echo "krdpserver config..."
 
 systemctl --user cat "$KRDP_UNIT" >/dev/null 2>&1 \
   || die "$KRDP_UNIT not found (is the krdp package installed and a systemd user session running?)"
-
 kde_config krdpserverrc General Certificate "$CERT_FILE"
 kde_config krdpserverrc General CertificateKey "$KEY_FILE"
 
