@@ -459,10 +459,12 @@ class _Compiler:
             lines.append(s["bash"].rstrip())
 
         elif t == "if_changed":
-            lines += ["if $CHANGED; then"]
+            body: list[str] = []
             for child in s["steps"]:
-                lines += indent(self._step(child), 2)
-            lines += ["fi"]
+                body += indent(self._step(child), 2)
+            # bash rejects an if with no commands, so drop an empty block entirely
+            if any(l.strip() and not l.lstrip().startswith("#") for b in body for l in b.splitlines()):
+                lines += ["if $CHANGED; then", *body, "fi"]
 
         else:
             return None  # let registered module compilers try

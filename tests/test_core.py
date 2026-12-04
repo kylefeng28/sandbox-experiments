@@ -216,10 +216,11 @@ def test_dry_run_changes_nothing(sandbox, compile_script, add_step):
     assert not (sandbox.home / "f").exists()
 
 
-@known_bug("an empty if_changed block compiles to invalid bash")
-def test_empty_if_changed_is_valid(compile_script, assert_valid_bash):
+@pytest.mark.parametrize("body", [lambda: None, lambda: raw("# nothing yet")],
+                         ids=["empty", "comment-only"])
+def test_empty_if_changed_is_valid(compile_script, assert_valid_bash, body):
     with if_changed():
-        pass
+        body()
     assert_valid_bash(compile_script())
 
 
