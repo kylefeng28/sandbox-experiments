@@ -74,6 +74,39 @@ download(url, dest, mode="")               # curl, skipped if dest exists
 add_user_to_group("docker", user="")       # defaults to whoever runs the script
 ```
 
+### text package
+
+Not part of `from shellgen import *`; import what you need from `shellgen.text`.
+
+```python
+from shellgen.text import cat, grep, sed, cut, tail, awk
+
+(cat("/etc/pacman.conf")
+ | sed().between(r"^\[options\]", r"^\[").quiet().sub(r"^ParallelDownloads *= *", "", "p")
+ | tail(1)
+).into("JOBS")
+(grep("^Exec=", "$HOME/app.desktop") | cut(delim="=", fields="2-")).into("EXEC")
+awk("$2 == mp {print $4}", vars={"mp": "/"}, file="/etc/fstab").into("OPTS")
+```
+
+`into()` stops the script if any command in the pipeline fails. Paths expand
+`$HOME`; patterns and programs do not.
+
+`ini` edits INI-like files: systemd units, `.desktop` files, `pacman.conf`.
+
+```python
+from shellgen.text import ini
+
+opts = ini("/etc/pacman.conf", root=True).section("options")
+opts.key("Color").uncomment()              # exactly one commented line
+opts.key("ParallelDownloads").set("10")    # adds key or section if missing
+opts.key("CheckSpace").comment()
+opts.key("XferCommand").delete()
+opts.key("ParallelDownloads").get(into="JOBS")
+```
+
+The file must be readable without `sudo`.
+
 ### systemctl module
 
 ```python

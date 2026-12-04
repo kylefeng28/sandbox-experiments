@@ -16,6 +16,7 @@ One commit per item.
 - [x] `append_line()`
 - [x] `add_user_to_group()`
 - [x] `log()`
+- [x] `shellgen.text`: `ini()` and pipeline blocks
 
 ## Later
 
