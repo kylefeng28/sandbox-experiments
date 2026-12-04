@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 from typing import Any, Callable, Generator
 
 # ── Module registration ───────────────────────────────────────────────────────
@@ -105,6 +106,11 @@ def _bash_dollar_quote(s: str) -> str:
 def _escape_message(s: str) -> str:
     """Escape text for a double-quoted bash string; $VAR still expands."""
     return s.replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`")
+
+
+def _content_var(prefix: str, path: str) -> str:
+    # hash() is randomised per process; output must not change between compiles
+    return f"{prefix}_{hashlib.sha1(path.encode()).hexdigest()[:8]}"
 
 
 def _section_banner(title: str, width: int = 72) -> str:
@@ -410,7 +416,7 @@ class _Compiler:
         elif t == "write_file":
             path = s["path"]
             content = s["content"].rstrip("\n")
-            cvar = s.get("content_var") or f"_content_{abs(hash(path)) % 10000:04d}"
+            cvar = s.get("content_var") or _content_var("_content", path)
             lines += [
                 f"{cvar}={_bash_dollar_quote(content)}",
                 f'write_file "{path}" "${{{cvar}}}"',
@@ -419,7 +425,7 @@ class _Compiler:
         elif t == "write_root_file":
             path = s["path"]
             content = s["content"].rstrip("\n")
-            cvar = s.get("content_var") or f"_rcontent_{abs(hash(path)) % 10000:04d}"
+            cvar = s.get("content_var") or _content_var("_rcontent", path)
             lines += [
                 f"{cvar}={_bash_dollar_quote(content)}",
                 f'write_root_file "{path}" "${{{cvar}}}"',

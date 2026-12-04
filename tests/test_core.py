@@ -195,12 +195,7 @@ def test_unknown_step_type_raises(compile_script):
         compile_script()
 
 
-# -- Known bugs ---------------------------------------------------------------
-# strict=True: once a bug is fixed its test "unexpectedly passes" and fails the
-# run, as a reminder to remove the marker.
-
-def known_bug(reason):
-    return pytest.mark.xfail(reason=reason, strict=True)
+# -- Regressions --------------------------------------------------------------
 
 
 @pytest.mark.parametrize("add_step", [
@@ -237,7 +232,6 @@ def test_echo_expands_variables(sandbox, compile_script):
     assert sandbox.run(compile_script()).stdout == "name=x\n"
 
 
-@known_bug("content variable names use hash(), which is randomised per process")
 def test_output_is_deterministic(run_python):
     source = "from shellgen import *\nwrite_file('/tmp/a', 'x')\n"
     first = run_python(source, env={"PYTHONHASHSEED": "1"})
