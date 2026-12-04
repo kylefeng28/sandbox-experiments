@@ -119,17 +119,22 @@ def _indent(lines: list[str], n: int = 2) -> list[str]:
 def script(
     description: str = "",
     shebang: str = "#!/usr/bin/env bash",
+    **_ignored: Any,
 ) -> None:
-    """Set script-level metadata (call once at the top)."""
+    """Set script-level metadata (call once at the top).
+
+    Unknown keyword arguments are silently ignored for forward-compatibility
+    (e.g. idempotent_note, source_prelude used in some examples).
+    """
     _state.meta.update(
         description=description,
         shebang=shebang,
     )
 
 
-def var(name: str, value: str) -> None:
-    """Declare a top-level bash variable."""
-    _state.variables.append((name, value))
+def var(name: str, value: str, export: bool = False) -> None:
+    """Declare a top-level bash variable. Pass export=True to emit 'export NAME=...'."""
+    _state.variables.append({"name": name, "value": value, "export": export})
 
 
 def section(title: str) -> None:
@@ -168,6 +173,19 @@ def write_file(path: str, content: str, *, content_var: str = "") -> None:
 def run(command: str, *, die_message: str = "command failed") -> None:
     """Run a command; die with a message if it fails."""
     _state.add({"type": "run", "command": command, "die_message": die_message})
+
+def shell(cmd: str) -> None:
+    """Emit a command directly without a || die guard.
+
+    Use for pipelines, complex redirects, and other constructs where appending
+    || die would be syntactically wrong. Unlike run(), shell() always executes
+    even when dry_run mode is active.
+    """
+    _state.add({"type": "shell", "cmd": cmd})
+
+def chmod(path: str, mode: str) -> None:
+    """Emit a standalone chmod step."""
+    _state.add({"type": "chmod", "path": path, "mode": mode})
 
 def mkdir(path: str, mode: str = "") -> None:
     """Create a directory (mkdir -p), optionally chmod it."""
@@ -254,6 +272,12 @@ class _Compiler:
             if step.get("mode"):
                 lines.append(f'chmod {step["mode"]} "{step["path"]}"')
 
+        elif t == "shell":
+            lines.append(step["cmd"].rstrip())
+
+        elif t == "chmod":
+            lines.append(f'chmod {step["mode"]} "{step["path"]}"')
+
         elif t == "raw":
             lines.append(step["bash"].rstrip())
 
@@ -287,8 +311,9 @@ class _Compiler:
             out.append("")
 
         if self.state.variables:
-            for name, value in self.state.variables:
-                out.append(f'{name}="{value}"')
+            for v in self.state.variables:
+                prefix = "export " if v.get("export") else ""
+                out.append(f'{prefix}{v["name"]}="{v["value"]}"')
             out.append("")
 
         for step in self.state.steps:
