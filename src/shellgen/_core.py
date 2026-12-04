@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import re
 from typing import Any, Callable, Generator
 
 # ── Module registration ───────────────────────────────────────────────────────
@@ -386,6 +387,23 @@ def if_changed(*changes: Change) -> contextlib.AbstractContextManager:
     return block({"type": "if_changed", "watch": [c.step for c in changes]})
 
 
+def group(name: str, *, default: bool = True) -> contextlib.AbstractContextManager:
+    """Context manager: steps that run only when this group is selected.
+
+    The generated script takes group names as arguments (after -n, if any).
+    With no arguments, the default groups run.
+
+    Example:
+        with group("desktop"):
+            pacman("sddm")
+        with group("games", default=False):
+            pacman("steam")
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", name):
+        raise ValueError(f"invalid group name: {name!r}")
+    return block({"type": "group", "name": name, "default": default})
+
+
 def run_if_changed(cmd: str, die_message: str = "command failed") -> None:
     """Sugar for: with if_changed(): run(cmd)."""
     with if_changed():
@@ -405,6 +423,7 @@ class _Compiler:
         self._needed: set[str] = set()
         self._needs_changed = False
         self._tracked: dict[int, str] = {}  # id(step) → bash flag variable
+        self._groups: dict[str, bool] = {}  # group name → selected by default
 
     def _need(self, *helpers: str) -> None:
         for h in helpers:
@@ -424,6 +443,8 @@ class _Compiler:
                 self._needs_changed = True
                 for watched in s["watch"]:
                     self._tracked.setdefault(id(watched), f"_changed_{len(self._tracked) + 1}")
+            if t == "group":
+                self._groups[s["name"]] = s["default"] or self._groups.get(s["name"], False)
             self._scan(s.get("steps", []))
 
     def _step(self, s: dict) -> list[str]:
@@ -452,6 +473,30 @@ class _Compiler:
             if lines is not None:
                 return lines
         raise ValueError(f"Unknown step type: {t!r}")
+
+    def _conditional(self, condition: str, steps: list[dict]) -> list[str]:
+        body: list[str] = []
+        for child in steps:
+            body += indent(self._step(child), 2)
+        # bash rejects an if with no commands, so drop an empty block entirely
+        if not any(l.strip() and not l.lstrip().startswith("#") for b in body for l in b.splitlines()):
+            return []
+        return [f"if {condition}; then", *body, "fi"]
+
+    def _group_selection(self) -> list[str]:
+        names = " ".join(self._groups)
+        defaults = " ".join(n for n, on in self._groups.items() if on)
+        lines = [
+            'for _group in "$@"; do',
+            '  case "$_group" in',
+            f"    {'|'.join(self._groups)}) ;;",
+            f'    *) echo "unknown group: $_group (known: {names})" >&2; exit 1 ;;',
+            "  esac",
+            "done",
+        ]
+        if defaults:
+            lines.append(f"(($#)) || set -- {defaults}")
+        return [*lines, 'SELECTED_GROUPS=" $* "', ""]
 
     def _builtin_step(self, s: dict) -> list[str] | None:  # noqa: C901
         t = s["type"]
@@ -543,14 +588,11 @@ class _Compiler:
             lines.append(s["bash"].rstrip())
 
         elif t == "if_changed":
-            body: list[str] = []
-            for child in s["steps"]:
-                body += indent(self._step(child), 2)
-            # bash rejects an if with no commands, so drop an empty block entirely
-            if any(l.strip() and not l.lstrip().startswith("#") for b in body for l in b.splitlines()):
-                flags = [self._tracked[id(w)] for w in s["watch"]] or ["CHANGED"]
-                condition = " || ".join(f"${f}" for f in flags)
-                lines += [f"if {condition}; then", *body, "fi"]
+            flags = [self._tracked[id(w)] for w in s["watch"]] or ["CHANGED"]
+            lines += self._conditional(" || ".join(f"${f}" for f in flags), s["steps"])
+
+        elif t == "group":
+            lines += self._conditional(f'[[ "$SELECTED_GROUPS" == *" {s["name"]} "* ]]', s["steps"])
 
         else:
             return None  # let registered module compilers try
@@ -579,6 +621,9 @@ class _Compiler:
                 "shift $((OPTIND - 1))",
                 "",
             ]
+
+        if self._groups:
+            out += self._group_selection()
 
         if self._needed:
             out += [_HEADER_HELPERS, ""]

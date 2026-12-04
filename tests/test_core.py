@@ -229,6 +229,44 @@ def test_if_changed_rejects_steps_without_a_handle():
         if_changed(echo("x"))
 
 
+@pytest.mark.parametrize("args, expected", [
+    ([], ["base"]),
+    (["games"], ["games"]),
+    (["base", "games"], ["base", "games"]),
+])
+def test_group_selection(sandbox, compile_script, args, expected):
+    with group("base"):
+        echo("base")
+    with group("games", default=False):
+        echo("games")
+    result = sandbox.run(compile_script(), *args)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == expected
+
+
+def test_group_with_dry_run_flag_and_unknown_name(sandbox, compile_script):
+    script(dry_run=True)
+    with group("base"):
+        run("true", die_message="base step")
+    script_text = compile_script()
+    assert "[dry-run] base step" in sandbox.run(script_text, "-n", "base").stdout
+    result = sandbox.run(script_text, "nope")
+    assert result.returncode == 1
+    assert "unknown group: nope (known: base)" in result.stderr
+
+
+def test_no_default_groups_selects_nothing(sandbox, compile_script):
+    with group("extra", default=False):
+        echo("extra")
+    result = sandbox.run(compile_script())
+    assert (result.returncode, result.stdout) == (0, "")
+
+
+def test_invalid_group_name():
+    with pytest.raises(ValueError):
+        group("a b")
+
+
 def test_if_changed_nests_steps(compile_script, assert_valid_bash):
     with if_changed():
         section("inner")

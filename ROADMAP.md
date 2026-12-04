@@ -6,7 +6,7 @@ One commit per item.
 
 - [x] Per-step change tracking: `cfg = write_file(...)`, `with if_changed(cfg):`
 - [x] `write_root_file(mode=, validate=, expand=)`
-- [ ] `group()`: package groups selectable when the script runs
+- [x] `group()`: package groups selectable when the script runs
 - [ ] `on_host()`: per-host overrides
 - [ ] `config_if_desktop()`
 - [ ] `kde_shortcut()`

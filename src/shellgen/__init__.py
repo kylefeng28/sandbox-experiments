@@ -42,6 +42,7 @@ from shellgen._core import (
     raw,
     if_changed,
     run_if_changed,
+    group,
     # internals needed by __main__
     _emit,
     _watch_for_failure,
