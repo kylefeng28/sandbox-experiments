@@ -18,7 +18,7 @@ from shellgen import _core
 atexit.unregister(_core._emit)
 
 _REAL_TOOLS = [
-    "awk", "bash", "cat", "chmod", "cut", "dirname", "find", "grep", "mkdir", "mktemp", "mv", "rm", "sed", "tail", "tee",
+    "awk", "bash", "cat", "chmod", "cut", "dirname", "find", "grep", "head", "mkdir", "mktemp", "mv", "rm", "sed", "tail", "tee",
 ]
 
 _FAKE_KREADCONFIG = """

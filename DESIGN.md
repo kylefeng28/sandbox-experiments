@@ -20,8 +20,10 @@ older `-o` output file is left as it was.
 | `src/shellgen/arch.py` | `pacman`, `aur` |
 | `src/shellgen/fetch.py` | `git_clone`, `download` |
 | `src/shellgen/users.py` | `add_user_to_group` |
-| `src/shellgen/text/pipeline.py` | Level-1 blocks: `cat`, `grep`, `sed`, `cut`, `tail`, `awk` |
+| `src/shellgen/text/pipeline.py` | Level-1 blocks: `cat`, `grep`, `sed`, `cut`, `head`, `tail`, `awk` |
 | `src/shellgen/text/ini.py` | `ini(file).section(name).key(name)` |
+| `src/shellgen/text/region.py` | `between`, `marked` |
+| `src/shellgen/text/lines.py` | `lines(file).matching(regex)` |
 | `src/shellgen/__main__.py` | Runner: `python -m shellgen file.py [-o out.sh]` |
 
 `from shellgen import *` exports all of them except `shellgen.text`, which is
@@ -44,8 +46,8 @@ Helpers that change something call `mark_changed`, which sets `CHANGED=true`.
   calls are prefixed with `CHANGE_FLAG=_changed_N`, which `mark_changed` also sets.
 
 These steps return handles: `write_file`, `write_root_file`, `append_line`,
-`kde_config`, `git_clone`, `download`, `add_user_to_group`, and the `ini` key
-methods other than `get`. Package installs,
+`kde_config`, `git_clone`, `download`, `add_user_to_group`, and the `replace`,
+`delete` and `ini` editing methods in `shellgen.text`. Package installs,
 `user_install`, `kde_shortcut` and `raw` do not.
 
 Flags last for one run. A follow-up that fails is not retried on the next run.

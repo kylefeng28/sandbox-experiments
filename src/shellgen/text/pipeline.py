@@ -127,6 +127,15 @@ def awk(program: str, *, vars: dict[str, str] | None = None, file: str = "") -> 
     return Cmd(*words, shlex.quote(program), *_path(file))
 
 
+def head(n: int) -> Cmd:
+    """The first n lines.
+
+    head stops reading early, so under pipefail a command still writing a lot of
+    output into it fails the pipeline.
+    """
+    return Cmd("head", "-n", str(int(n)))
+
+
 def tail(n: int) -> Cmd:
     return Cmd("tail", "-n", str(int(n)))
 

@@ -105,7 +105,64 @@ opts.key("XferCommand").delete()
 opts.key("ParallelDownloads").get(into="JOBS")
 ```
 
-The file must be readable without `sudo`.
+`marked`, `between` and `lines` cover files without sections.
+
+```python
+from shellgen.text import marked, between, lines
+
+block = marked("$HOME/.bashrc", "aliases")       # "# >>> aliases >>>" markers
+block.replace("alias ll='ls -l'")                # appended if missing
+block.get(into="ALIASES")
+block.delete()                                   # markers too
+
+region = between("$HOME/app.conf", "^begin$", "^end$")
+region.replace("x=1")                            # boundary lines stay
+region.get(into="BODY")
+region.delete()                                  # boundary lines stay
+
+sshd = lines("/etc/ssh/sshd_config", root=True)
+sshd.matching("^#?PasswordAuthentication ").replace("PasswordAuthentication no")
+sshd.matching("^X11Forwarding ").delete()
+sshd.matching("^Port ").get(into="PORT_LINE")
+```
+
+`between` and `matching` take extended regexes. `marked` takes a literal name.
+
+#### `delete()`: `marked` and `between` differ
+
+Given a file containing `a`, a start line, `x`, an end line, `z`:
+
+| Call | Result | Why |
+|---|---|---|
+| `marked(...).delete()` | `a`, `z` | The script owns the markers, so they go too |
+| `between(...).delete()` | `a`, start, end, `z` | The boundary lines belong to the file |
+
+For both, an absent region is not an error, but a missing file is.
+
+#### `replace()` caveats
+
+| Call | Nothing found | Missing file |
+|---|---|---|
+| `marked(...).replace(body)` | appends the block | creates it |
+| `between(...).replace(body)` | stops the script | stops the script |
+| `lines(...).matching(re).replace(line)` | see below | stops the script, unless `append=True` |
+
+- **`lines` deletes later matches.** The first matching line is replaced and every
+  other match is removed. Check how much your regex matches.
+- **With no match,** `lines` does nothing if `line` is already in the file exactly.
+  Otherwise it stops the script, or appends the line with `append=True`.
+- **The whole line is replaced,** not just the matched text. A commented default
+  that matches (`^#?Port `) is lost.
+- **An appended line goes at the end of the file,** which in `sshd_config` can be
+  inside a `Match` block.
+- **Regions are overwritten.** Hand edits inside a `marked` or `between` region
+  are lost on the next run. Only the first region in a file is used.
+- **A start line with no end line** stops the script and leaves the file unchanged.
+
+`head(n)` is available for pipelines. It stops reading early, which can fail a
+long pipeline.
+
+Files being edited must be readable without `sudo`.
 
 ### systemctl module
 
