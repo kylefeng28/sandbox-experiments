@@ -404,6 +404,18 @@ def group(name: str, *, default: bool = True) -> contextlib.AbstractContextManag
     return block({"type": "group", "name": name, "default": default})
 
 
+def on_host(*names: str) -> contextlib.AbstractContextManager:
+    """Context manager: steps that run only on the named machines.
+
+    Example:
+        with on_host("laptop"):
+            pacman("brightnessctl")
+    """
+    if not names or not all(re.fullmatch(r"[A-Za-z0-9._-]+", n) for n in names):
+        raise ValueError(f"on_host() needs one or more host names, got {names!r}")
+    return block({"type": "on_host", "names": list(names)})
+
+
 def run_if_changed(cmd: str, die_message: str = "command failed") -> None:
     """Sugar for: with if_changed(): run(cmd)."""
     with if_changed():
@@ -424,6 +436,7 @@ class _Compiler:
         self._needs_changed = False
         self._tracked: dict[int, str] = {}  # id(step) → bash flag variable
         self._groups: dict[str, bool] = {}  # group name → selected by default
+        self._needs_host = False
 
     def _need(self, *helpers: str) -> None:
         for h in helpers:
@@ -445,6 +458,8 @@ class _Compiler:
                     self._tracked.setdefault(id(watched), f"_changed_{len(self._tracked) + 1}")
             if t == "group":
                 self._groups[s["name"]] = s["default"] or self._groups.get(s["name"], False)
+            if t == "on_host":
+                self._needs_host = True
             self._scan(s.get("steps", []))
 
     def _step(self, s: dict) -> list[str]:
@@ -591,6 +606,10 @@ class _Compiler:
             flags = [self._tracked[id(w)] for w in s["watch"]] or ["CHANGED"]
             lines += self._conditional(" || ".join(f"${f}" for f in flags), s["steps"])
 
+        elif t == "on_host":
+            condition = " || ".join(f'"$HOST_NAME" == "{n}"' for n in s["names"])
+            lines += self._conditional(f"[[ {condition} ]]", s["steps"])
+
         elif t == "group":
             lines += self._conditional(f'[[ "$SELECTED_GROUPS" == *" {s["name"]} "* ]]', s["steps"])
 
@@ -631,6 +650,9 @@ class _Compiler:
             for h in sorted(self._needed, key=lambda k: ranks.get(k, 999)):
                 out += [_helpers[h], ""]
             out += [_SEPARATOR, ""]
+
+        if self._needs_host:
+            out += ['HOST_NAME="${HOSTNAME:-$(uname -n)}"', ""]
 
         if self.state.variables:
             for v in self.state.variables:

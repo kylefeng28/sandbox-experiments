@@ -46,6 +46,7 @@ cfg = write_file(...)                      # file and config steps return a hand
 with if_changed(cfg): ...                  # react to specific steps only
 run_if_changed("cmd")                      # shorthand for the above
 with group("desktop", default=True): ...   # chosen at run time: ./out.sh [-n] [group ...]
+with on_host("laptop", "tower"): ...       # only on these machines
 ```
 
 ### KDE module

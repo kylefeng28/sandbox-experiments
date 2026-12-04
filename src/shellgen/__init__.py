@@ -43,6 +43,7 @@ from shellgen._core import (
     if_changed,
     run_if_changed,
     group,
+    on_host,
     # internals needed by __main__
     _emit,
     _watch_for_failure,

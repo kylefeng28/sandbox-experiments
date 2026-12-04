@@ -35,6 +35,10 @@ with group("base"):
     for unit in SERVICES:
         systemctl.enable(unit)
 
+# Per-host extras (the equivalent of dotfiles/hosts/<hostname>/setup.sh)
+with on_host("my-laptop"):
+    pacman("brightnessctl")
+
 section("sudo password feedback")
 # Validate a temporary copy first; a broken sudoers file can lock you out of sudo.
 write_root_file(

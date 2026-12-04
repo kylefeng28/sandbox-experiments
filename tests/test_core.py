@@ -267,6 +267,25 @@ def test_invalid_group_name():
         group("a b")
 
 
+@pytest.mark.parametrize("host, expected", [
+    ("laptop", ["portable", "mine"]), ("tower", ["mine"]), ("other", []),
+])
+def test_on_host(sandbox, compile_script, host, expected):
+    with on_host("laptop"):
+        echo("portable")
+    with on_host("laptop", "tower"):
+        echo("mine")
+    result = sandbox.run(f"export HOSTNAME={host}\n" + compile_script())
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == expected
+
+
+@pytest.mark.parametrize("names", [(), ('a"b',)])
+def test_on_host_rejects_bad_names(names):
+    with pytest.raises(ValueError):
+        on_host(*names)
+
+
 def test_if_changed_nests_steps(compile_script, assert_valid_bash):
     with if_changed():
         section("inner")
