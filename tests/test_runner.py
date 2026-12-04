@@ -1,0 +1,54 @@
+"""End-to-end: atexit emission, -o, the runner, and every example."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+EXAMPLES = sorted((Path(__file__).parent.parent / "examples").glob("*.py"))
+SOURCE = "from shellgen import *\necho('hi')\n"
+
+
+def test_direct_run_prints_script(run_python):
+    result = run_python(SOURCE)
+    assert result.returncode == 0, result.stderr
+    assert 'echo "hi"' in result.stdout
+
+
+def test_output_flag_writes_executable(run_python, tmp_path):
+    target = tmp_path / "out.sh"
+    result = run_python(SOURCE, "-o", str(target))
+    assert result.stdout == ""
+    assert 'echo "hi"' in target.read_text()
+    assert os.access(target, os.X_OK)
+
+
+def test_module_runner(tmp_path):
+    source = tmp_path / "dsl.py"
+    source.write_text(SOURCE)
+    target = tmp_path / "out.sh"
+    subprocess.run(
+        [sys.executable, "-m", "shellgen", str(source), "-o", str(target)],
+        check=True, capture_output=True,
+    )
+    assert 'echo "hi"' in target.read_text()
+
+
+@pytest.mark.xfail(strict=True, reason="atexit still emits a partial script after an exception")
+def test_failed_dsl_emits_nothing(run_python, tmp_path):
+    target = tmp_path / "out.sh"
+    result = run_python(SOURCE + "raise RuntimeError('typo')\n", "-o", str(target))
+    assert result.returncode != 0
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("example", EXAMPLES, ids=lambda p: p.name)
+def test_example_compiles(example, assert_valid_bash):
+    result = subprocess.run(
+        [sys.executable, str(example)], capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "set -euo pipefail" in result.stdout
+    assert_valid_bash(result.stdout)

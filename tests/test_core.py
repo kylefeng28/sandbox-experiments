@@ -1,0 +1,217 @@
+import pytest
+
+from shellgen import *
+from shellgen import _core
+
+
+def test_header_and_strict_mode(compile_script):
+    script("my setup")
+    out = compile_script()
+    assert out.startswith("#!/usr/bin/env bash\n")
+    assert "# my setup" in out
+    assert "set -euo pipefail" in out
+
+
+def test_only_needed_helpers_are_emitted(compile_script):
+    echo("hi")
+    out = compile_script()
+    for helper in ("die()", "write_file()", "have()", "kde_config()", "_aur_helper()"):
+        assert helper not in out
+    assert "CHANGED" not in out
+
+
+def test_vars_and_export(sandbox, compile_script):
+    var("A", "one")
+    var("B", "$A-two", export=True)
+    raw('echo "$B"; bash -c \'echo "child=${B:-}:${A:-}"\'')
+    result = sandbox.run(compile_script())
+    assert result.stdout == "one-two\nchild=one-two:\n"
+
+
+def test_require_commands_fails_on_missing(sandbox, compile_script):
+    require_commands("cat", "definitely-missing")
+    echo("unreachable")
+    result = sandbox.run(compile_script())
+    assert result.returncode == 1
+    assert "definitely-missing not found" in result.stderr
+    assert "unreachable" not in result.stdout
+
+
+def test_require_systemd_unit(sandbox, compile_script):
+    require_systemd_unit("foo.service", message="no foo")
+    script_text = compile_script()
+    assert sandbox.run(script_text).returncode == 0
+    sandbox.fake("systemctl", "exit 1")
+    result = sandbox.run(script_text)
+    assert result.returncode == 1
+    assert "no foo" in result.stderr
+
+
+@pytest.mark.parametrize("content", [
+    "plain",
+    "two\nlines",
+    "it's \"quoted\" with $HOME and `ticks`",
+    "back\\slash\tand tab",
+])
+def test_write_file_is_literal_and_idempotent(sandbox, compile_script, content):
+    write_file("$HOME/deep/dir/file", content)
+    run_if_changed("echo CHANGED-RAN")
+    script_text = compile_script()
+
+    first = sandbox.run(script_text)
+    assert first.returncode == 0, first.stderr
+    assert (sandbox.home / "deep/dir/file").read_text() == content + "\n"
+    assert "CHANGED-RAN" in first.stdout
+
+    second = sandbox.run(script_text)
+    assert "already up to date" in second.stdout
+    assert "CHANGED-RAN" not in second.stdout
+
+
+def test_write_root_file_uses_sudo_and_is_idempotent(sandbox, compile_script):
+    target = sandbox.root / "etc/app.conf"
+    write_root_file(str(target), "key=value")
+    script_text = compile_script()
+
+    assert sandbox.run(script_text).returncode == 0
+    assert target.read_text() == "key=value\n"
+    assert any(c.startswith("sudo tee") for c in sandbox.calls("sudo"))
+
+    before = len(sandbox.calls("sudo"))
+    assert "up to date" in sandbox.run(script_text).stdout
+    assert len(sandbox.calls("sudo")) == before
+
+
+def test_run_dies_with_message(sandbox, compile_script):
+    run("false", die_message="boom")
+    echo("unreachable")
+    result = sandbox.run(compile_script())
+    assert result.returncode == 1
+    assert "error: boom" in result.stderr
+    assert "unreachable" not in result.stdout
+
+
+def test_multiline_run(sandbox, compile_script):
+    run("echo one \\\n  two")
+    assert sandbox.run(compile_script()).stdout == "one two\n"
+
+
+def test_dry_run_guards_run_but_not_shell(sandbox, compile_script):
+    script(dry_run=True)
+    run('echo real > "$HOME/from_run"', die_message="make from_run")
+    shell('echo real > "$HOME/from_shell"')
+    script_text = compile_script()
+
+    dry = sandbox.run(script_text, "-n")
+    assert "[dry-run] make from_run" in dry.stdout
+    assert not (sandbox.home / "from_run").exists()
+    assert (sandbox.home / "from_shell").exists()
+
+    assert sandbox.run(script_text).returncode == 0
+    assert (sandbox.home / "from_run").exists()
+
+
+def test_mkdir_and_chmod(sandbox, compile_script):
+    mkdir("$HOME/private", mode="700")
+    raw('echo x > "$HOME/private/key"')
+    chmod("$HOME/private/key", "600")
+    assert sandbox.run(compile_script()).returncode == 0
+    assert (sandbox.home / "private").stat().st_mode & 0o777 == 0o700
+    assert (sandbox.home / "private/key").stat().st_mode & 0o777 == 0o600
+
+
+def test_user_install_runs_once(sandbox, compile_script):
+    install = (
+        'mkdir -p "$HOME/.local/bin" && echo "#!/bin/bash" > "$HOME/.local/bin/mytool" '
+        '&& chmod +x "$HOME/.local/bin/mytool"'
+    )
+    user_install("mytool", install)
+    script_text = compile_script()
+
+    assert "Installing mytool" in sandbox.run(script_text).stdout
+    assert "already installed: mytool" in sandbox.run(script_text).stdout
+
+
+def test_user_install_check_cmd_and_failure(sandbox, compile_script):
+    user_install("present", "false", check_cmd="cat")
+    user_install("broken", "exit 3")
+    result = sandbox.run(compile_script())
+    assert "already installed: present" in result.stdout
+    assert result.returncode == 1
+    assert "could not install broken" in result.stderr
+
+
+def test_if_changed_nests_steps(compile_script, assert_valid_bash):
+    with if_changed():
+        section("inner")
+        with if_changed():
+            echo("deeper")
+    out = compile_script()
+    assert "CHANGED=false" in out
+    assert '    echo "deeper"' in out
+    assert_valid_bash(out)
+
+
+def test_register_custom_module(compile_script, monkeypatch):
+    for name in ("_helpers", "_helper_deps", "_step_helper_needs"):
+        monkeypatch.setattr(_core, name, dict(getattr(_core, name)))
+    monkeypatch.setattr(_core, "_step_compilers", list(_core._step_compilers))
+
+    register(
+        helpers={"greet": 'greet() { echo "hello $1"; }'},
+        helper_deps={"greet": ["die"]},
+        step_helper_needs={"greet": ["greet"]},
+        step_compiler=lambda s, c: [f'greet "{s["who"]}"'] if s["type"] == "greet" else None,
+    )
+    step({"type": "greet", "who": "world"})
+    out = compile_script()
+    assert out.index("die()") < out.index("greet()") < out.index('greet "world"')
+
+
+def test_unknown_step_type_raises(compile_script):
+    step({"type": "nope"})
+    with pytest.raises(ValueError, match="nope"):
+        compile_script()
+
+
+# -- Known bugs ---------------------------------------------------------------
+# strict=True: once a bug is fixed its test "unexpectedly passes" and fails the
+# run, as a reminder to remove the marker.
+
+def known_bug(reason):
+    return pytest.mark.xfail(reason=reason, strict=True)
+
+
+@known_bug("-n only guards run(); other mutating steps still execute")
+@pytest.mark.parametrize("add_step", [
+    lambda: write_file("$HOME/f", "x"),
+    lambda: write_root_file("$HOME/f", "x"),
+    lambda: mkdir("$HOME/f"),
+    lambda: user_install("tool", 'echo x > "$HOME/f"'),
+], ids=["write_file", "write_root_file", "mkdir", "user_install"])
+def test_dry_run_changes_nothing(sandbox, compile_script, add_step):
+    script(dry_run=True)
+    add_step()
+    sandbox.run(compile_script(), "-n")
+    assert not (sandbox.home / "f").exists()
+
+
+@known_bug("an empty if_changed block compiles to invalid bash")
+def test_empty_if_changed_is_valid(compile_script, assert_valid_bash):
+    with if_changed():
+        pass
+    assert_valid_bash(compile_script())
+
+
+@known_bug("echo() does not escape double quotes")
+def test_echo_preserves_quotes(sandbox, compile_script):
+    echo('say "hi"')
+    assert sandbox.run(compile_script()).stdout == 'say "hi"\n'
+
+
+@known_bug("content variable names use hash(), which is randomised per process")
+def test_output_is_deterministic(run_python):
+    source = "from shellgen import *\nwrite_file('/tmp/a', 'x')\n"
+    first = run_python(source, env={"PYTHONHASHSEED": "1"})
+    second = run_python(source, env={"PYTHONHASHSEED": "2"})
+    assert first.stdout == second.stdout
