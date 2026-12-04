@@ -29,9 +29,5 @@ fi""")
 run("fish -c 'fisher update'", die_message="fisher update failed")
 
 section("tmux plugin manager")
-raw("""\
-if [[ ! -d "$HOME/.tmux/plugins/tpm" ]]; then
-  git clone https://github.com/tmux-plugins/tpm "$HOME/.tmux/plugins/tpm" \\
-    || die "could not clone tpm"
-fi""")
+git_clone("https://github.com/tmux-plugins/tpm", "$HOME/.tmux/plugins/tpm")
 echo("Run tmux and press prefix+I to install plugins.")

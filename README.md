@@ -59,6 +59,12 @@ with config_if_desktop("x.desktop", "pkg"): ...  # skip with a warning if not in
 kde_shortcut("kitty.desktop", "_launch", "Meta+Return")  # global shortcut
 ```
 
+### fetch module
+
+```python
+git_clone(url, dest, depth=None)           # skipped if dest exists
+```
+
 ### systemctl module
 
 ```python
