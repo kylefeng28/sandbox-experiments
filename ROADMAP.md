@@ -12,7 +12,7 @@ One commit per item.
 - [x] `kde_shortcut()`
 - [x] `kde_config(notify=True)`
 - [x] `git_clone()`
-- [ ] `download()`
+- [x] `download()`
 - [ ] `append_line()`
 - [ ] `add_user_to_group()`
 - [ ] `log()`

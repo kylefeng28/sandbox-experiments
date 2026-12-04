@@ -52,7 +52,7 @@ from shellgen._core import (
 from shellgen.kde import kde_config, config_if_desktop, kde_shortcut
 from shellgen.systemctl import systemctl
 from shellgen.arch import pacman, aur
-from shellgen.fetch import git_clone
+from shellgen.fetch import git_clone, download
 
 _watch_for_failure()
 atexit.register(_emit)

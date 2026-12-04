@@ -63,6 +63,7 @@ kde_shortcut("kitty.desktop", "_launch", "Meta+Return")  # global shortcut
 
 ```python
 git_clone(url, dest, depth=None)           # skipped if dest exists
+download(url, dest, mode="")               # curl, skipped if dest exists
 ```
 
 ### systemctl module

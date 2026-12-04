@@ -21,11 +21,7 @@ for name, (command, check) in TOOLS.items():
     user_install(name, command, check_cmd=check)
 
 section("fisher")
-raw("""\
-if [[ ! -f "$HOME/.config/fish/functions/fisher.fish" ]]; then
-  curl -fsSLo "$HOME/.config/fish/functions/fisher.fish" --create-dirs https://git.io/fisher \\
-    || die "could not download fisher"
-fi""")
+download("https://git.io/fisher", "$HOME/.config/fish/functions/fisher.fish")
 run("fish -c 'fisher update'", die_message="fisher update failed")
 
 section("tmux plugin manager")
