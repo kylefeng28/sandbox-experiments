@@ -27,11 +27,16 @@ def test_failure_dies(sandbox, compile_script):
     assert "systemctl start a.service failed" in result.stderr
 
 
-@pytest.mark.xfail(strict=True, reason="system units are changed without sudo")
 def test_system_unit_uses_sudo(sandbox, compile_script):
     systemctl.enable("sshd.service")
     sandbox.run(compile_script())
-    assert sandbox.calls("sudo")
+    assert sandbox.calls("sudo") == ["sudo systemctl enable --now sshd.service"]
+
+
+def test_user_unit_does_not_use_sudo(sandbox, compile_script):
+    systemctl.start("a.service", user=True)
+    sandbox.run(compile_script())
+    assert sandbox.calls("sudo") == []
 
 
 def test_dry_run_does_not_call_systemctl(sandbox, compile_script):

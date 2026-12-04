@@ -34,9 +34,9 @@ write_root_file(
 section("Apply changes")
 with if_changed():
     run("sudo sysctl --system", die_message="sysctl failed")
-    run("sudo systemctl daemon-reload", die_message="daemon-reload failed")
-    run("sudo systemctl start systemd-zram-setup@zram0.service", die_message="zram failed")
-    run("sudo systemctl restart systemd-journald.service", die_message="journald restart failed")
+    systemctl.daemon_reload()
+    systemctl.start("systemd-zram-setup@zram0.service")
+    systemctl.restart("systemd-journald.service")
 
 section("Periodic TRIM")
-run("sudo systemctl enable --now fstrim.timer", die_message="could not enable fstrim.timer")
+systemctl.enable("fstrim.timer")

@@ -15,11 +15,12 @@ def _compile(s: dict, compiler) -> list[str] | None:
     action = s["action"]
     unit   = s["unit"]
     user   = " --user" if s["user"] else ""
+    sudo   = "" if s["user"] else "sudo "   # system units need root
     now    = " --now" if action == "enable" and s.get("now") else ""
     arg    = f' "{unit}"' if unit else ""
     label  = f"systemctl {action} {unit}".strip() if unit else f"systemctl {action}"
     return [
-        f"systemctl{user} {action}{now}{arg} \\",
+        f"{sudo}systemctl{user} {action}{now}{arg} \\",
         f'  || die "{label} failed"',
     ]
 
@@ -39,6 +40,8 @@ register(
 
 class _Systemctl:
     """Singleton DSL object for systemd unit management.
+
+    System units (the default) are run with sudo; user=True units are not.
 
     Usage::
 

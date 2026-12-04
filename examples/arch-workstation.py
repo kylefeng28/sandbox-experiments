@@ -28,11 +28,10 @@ section("AUR packages")
 aur("brave-bin")
 
 section("Services")
-# systemctl.enable() does not add sudo, so system units go through run().
 for unit in SERVICES:
-    run(f"sudo systemctl enable --now {unit}", die_message=f"could not enable {unit}")
+    systemctl.enable(unit)
 # No --now: starting a display manager would kill the current session.
-run("sudo systemctl enable sddm.service", die_message="could not enable sddm")
+systemctl.enable("sddm.service", now=False)
 
 section("sudo password feedback")
 # Validate a temporary copy first; a broken sudoers file can lock you out of sudo.
