@@ -779,6 +779,10 @@ def _watch_for_failure() -> None:
 
 
 def _emit() -> None:
+    # Importing shellgen registers this hook, so --help and a missing input file
+    # get here too. With nothing declared there is no script to write.
+    if not (_state.meta or _state.variables or _state.steps):
+        return
     if _failed:
         print("shellgen: DSL script failed; nothing written", file=sys.stderr)
         return

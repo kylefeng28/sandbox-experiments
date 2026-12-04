@@ -54,6 +54,16 @@ def test_compile_error_exits_nonzero(run_python, tmp_path):
     assert not target.exists()
 
 
+@pytest.mark.parametrize("args, status", [(["--help"], 0), (["no-such-file.py"], 1)])
+def test_runner_prints_no_stray_script(args, status):
+    result = subprocess.run(
+        [sys.executable, "-m", "shellgen", *args], capture_output=True, text=True,
+    )
+    assert result.returncode == status
+    assert "set -euo pipefail" not in result.stdout
+    assert "nothing written" not in result.stderr
+
+
 def test_clean_exit_still_emits(run_python):
     assert 'echo "hi"' in run_python(SOURCE + "import sys; sys.exit(0)\n").stdout
 

@@ -29,8 +29,6 @@ One commit per item.
 
 ## Known issues
 
-- `python -m shellgen --help`, or a missing input file, can still run the
-  `atexit` hook; `--help` prints an empty script after the usage text.
 - `var()` values and `die_message` strings are not escaped.
 - A leftover `shellgen/` directory at the repo root (only `__pycache__`) shadows
   the package for plain `python3`. Delete it, and run through `uv run`.
