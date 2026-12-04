@@ -3,7 +3,7 @@
 Provides kde_config() for idempotently setting KDE/Qt config keys.
 """
 
-from shellgen._core import _state, register
+from shellgen._core import _state, block, indent, register
 
 # ── Bash helper ───────────────────────────────────────────────────────────────
 
@@ -38,6 +38,18 @@ def _compile(s: dict, compiler) -> list[str] | None:
     if t == "kde_config":
         f, g, k, v = s["file"], s["group"], s["key"], s["value"]
         return [f'kde_config "{f}" "{g}" "{k}" "{v}"']
+    if t == "config_if_desktop":
+        path = f'{s["apps_dir"]}/{s["desktop_file"]}'
+        body: list[str] = []
+        for child in s["steps"]:
+            body += indent(compiler._step(child))
+        return [
+            f'if [[ -f "{path}" ]]; then',
+            *(body or ["  :"]),
+            "else",
+            f'  echo "  warning: {path} not found (install {s["package"]}); skipping" >&2',
+            "fi",
+        ]
     return None
 
 
@@ -53,6 +65,16 @@ register(
 
 
 # ── DSL functions ─────────────────────────────────────────────────────────────
+
+def config_if_desktop(desktop_file: str, package: str,
+                      *, apps_dir: str = "/usr/share/applications"):
+    """Context manager: run steps only if an application's .desktop file exists.
+
+    Otherwise the script warns, naming the package to install.
+    """
+    return block({"type": "config_if_desktop", "desktop_file": desktop_file,
+                  "package": package, "apps_dir": apps_dir})
+
 
 def kde_config(file: str, group: str, key: str, value: str):
     """Idempotently set a KDE/Qt config key via kwriteconfig6.

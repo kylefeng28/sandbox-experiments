@@ -8,7 +8,7 @@ One commit per item.
 - [x] `write_root_file(mode=, validate=, expand=)`
 - [x] `group()`: package groups selectable when the script runs
 - [x] `on_host()`: per-host overrides
-- [ ] `config_if_desktop()`
+- [x] `config_if_desktop()`
 - [ ] `kde_shortcut()`
 - [ ] `kde_config(notify=True)`
 - [ ] `git_clone()`

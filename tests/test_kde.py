@@ -33,6 +33,27 @@ def test_dry_run_does_not_write(sandbox, compile_script):
     assert sandbox.calls("kwriteconfig6") == []
 
 
+def test_config_if_desktop(sandbox, compile_script):
+    with config_if_desktop("app.desktop", "app-pkg", apps_dir="$HOME"):
+        kde_config("rc", "G", "K", "v")
+    script_text = compile_script()
+
+    missing = sandbox.run(script_text)
+    assert missing.returncode == 0, missing.stderr
+    assert "install app-pkg" in missing.stderr
+    assert sandbox.calls("kwriteconfig6") == []
+
+    (sandbox.home / "app.desktop").touch()
+    sandbox.run(script_text)
+    assert len(sandbox.calls("kwriteconfig6")) == 1
+
+
+def test_empty_config_if_desktop_is_valid(compile_script, assert_valid_bash):
+    with config_if_desktop("app.desktop", "app-pkg"):
+        pass
+    assert_valid_bash(compile_script())
+
+
 def test_write_failure_dies(sandbox, compile_script):
     sandbox.fake("kwriteconfig6", "exit 1")
     kde_config("rc", "G", "K", "v")
