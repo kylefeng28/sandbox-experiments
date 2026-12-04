@@ -59,15 +59,33 @@ write_file() {
   CHANGED=true
 }"""
 
+_HELPER_WRITE_ROOT_FILE = """\
+# write_root_file <path> <content>
+# Writes a system file via sudo tee, only if content differs; sets CHANGED=true.
+write_root_file() {
+  local path="$1" content="$2"
+  if [[ -f "$path" ]] && [[ "$(cat "$path" 2>/dev/null)" == "$content" ]]; then
+    echo "  up to date: $path"
+    return
+  fi
+  sudo mkdir -p "$(dirname "$path")"
+  printf '%s\\n' "$content" | sudo tee "$path" >/dev/null \\
+    || die "could not write $path"
+  echo "  wrote $path"
+  CHANGED=true
+}"""
+
 _HELPERS: dict[str, str] = {
-    "die":          _HELPER_DIE,
-    "kde_config":   _HELPER_KDE_CONFIG,
-    "write_file":   _HELPER_WRITE_FILE,
+    "die":              _HELPER_DIE,
+    "kde_config":       _HELPER_KDE_CONFIG,
+    "write_file":       _HELPER_WRITE_FILE,
+    "write_root_file":  _HELPER_WRITE_ROOT_FILE,
 }
 
 _HELPER_DEPS: dict[str, list[str]] = {
-    "kde_config":   ["die"],
-    "write_config": ["die"],
+    "kde_config":       ["die"],
+    "write_config":     ["die"],
+    "write_root_file":  ["die"],
 }
 _STEP_HELPER_NEEDS: dict[str, list[str]] = {
     "require_commands":    ["die"],
@@ -77,6 +95,7 @@ _STEP_HELPER_NEEDS: dict[str, list[str]] = {
     "run":                 ["die"],
     "systemctl":           ["die"],
     "if_changed":          [],
+    "write_root_file":     ["write_root_file"],
 }
 
 
@@ -173,6 +192,12 @@ def kde_config(file: str, group: str, key: str, value: str) -> None:
 def write_file(path: str, content: str, *, content_var: str = "") -> None:
     """Write a config file idempotently (skips write if content matches)."""
     _state.add({"type": "write_file", "path": path,
+                 "content": content, "content_var": content_var})
+
+
+def write_root_file(path: str, content: str, *, content_var: str = "") -> None:
+    """Write a system file idempotently via sudo tee (sets CHANGED=true on write)."""
+    _state.add({"type": "write_root_file", "path": path,
                  "content": content, "content_var": content_var})
 
 
@@ -329,6 +354,15 @@ class _Compiler:
             lines += [
                 f"{cvar}={_bash_dollar_quote(content)}",
                 f'write_file "{path}" "${{{cvar}}}"',
+            ]
+
+        elif t == "write_root_file":
+            path = step["path"]
+            content = step["content"].rstrip("\n")
+            cvar = step.get("content_var") or f"_rcontent_{abs(hash(path)) % 10000:04d}"
+            lines += [
+                f"{cvar}={_bash_dollar_quote(content)}",
+                f'write_root_file "{path}" "${{{cvar}}}"',
             ]
 
         elif t == "run":
