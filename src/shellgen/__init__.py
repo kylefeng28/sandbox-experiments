@@ -23,6 +23,8 @@ from shellgen._core import (
     register,
     step,
     indent,
+    block,
+    Change,
     # DSL functions
     script,
     var,

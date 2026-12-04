@@ -54,7 +54,10 @@ register(
 
 # ── DSL functions ─────────────────────────────────────────────────────────────
 
-def kde_config(file: str, group: str, key: str, value: str) -> None:
-    """Idempotently set a KDE/Qt config key via kwriteconfig6."""
-    _state.add({"type": "kde_config", "file": file,
-                 "group": group, "key": key, "value": value})
+def kde_config(file: str, group: str, key: str, value: str):
+    """Idempotently set a KDE/Qt config key via kwriteconfig6.
+
+    Returns a handle usable with if_changed().
+    """
+    return _state.add({"type": "kde_config", "file": file,
+                       "group": group, "key": key, "value": value})

@@ -10,32 +10,33 @@ section("Packages")
 pacman("zram-generator")
 
 section("Kernel parameters")
-write_root_file(
+sysctl = write_root_file(
     "/etc/sysctl.d/99-dev.conf",
     "fs.inotify.max_user_watches=524288\nvm.swappiness=180\nvm.page-cluster=0",
     content_var="_sysctl",
 )
 
 section("zram swap")
-write_root_file(
+zram = write_root_file(
     "/etc/systemd/zram-generator.conf",
     "[zram0]\nzram-size = min(ram / 2, 8192)\ncompression-algorithm = zstd",
     content_var="_zram",
 )
 
 section("Journal size limit")
-write_root_file(
+journald = write_root_file(
     "/etc/systemd/journald.conf.d/size.conf",
     "[Journal]\nSystemMaxUse=500M",
     content_var="_journald",
 )
 
-# CHANGED is script-wide, so any of the writes above triggers all of these.
 section("Apply changes")
-with if_changed():
+with if_changed(sysctl):
     run("sudo sysctl --system", die_message="sysctl failed")
+with if_changed(zram):
     systemctl.daemon_reload()
     systemctl.start("systemd-zram-setup@zram0.service")
+with if_changed(journald):
     systemctl.restart("systemd-journald.service")
 
 section("Periodic TRIM")

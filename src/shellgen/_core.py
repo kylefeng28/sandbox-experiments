@@ -83,16 +83,25 @@ class _State:
     def _target(self) -> list[dict]:
         return self._stack[-1] if self._stack else self.steps
 
-    def add(self, step: dict) -> None:
+    def add(self, step: dict) -> Change | None:
+        """Append a step. Steps that can change something return a handle."""
         self._target().append(step)
+        return Change(step) if step["type"] in _changed_setters else None
+
+
+class Change:
+    """Handle to one step's outcome, for use as if_changed(handle)."""
+
+    def __init__(self, step: dict) -> None:
+        self.step = step
 
 
 _state = _State()
 
 
-def step(data: dict) -> None:
+def step(data: dict) -> Change | None:
     """Add a step dict to the current script. Convenience for module authors."""
-    _state.add(data)
+    return _state.add(data)
 
 
 # ── Utilities ─────────────────────────────────────────────────────────────────
@@ -255,16 +264,16 @@ def require_systemd_unit(unit: str, message: str = "") -> None:
                  "message": message or f"{unit} not found"})
 
 
-def write_file(path: str, content: str, *, content_var: str = "") -> None:
+def write_file(path: str, content: str, *, content_var: str = "") -> Change:
     """Write a config file idempotently (skips write if content matches)."""
-    _state.add({"type": "write_file", "path": path,
-                 "content": content, "content_var": content_var})
+    return _state.add({"type": "write_file", "path": path,
+                       "content": content, "content_var": content_var})
 
 
-def write_root_file(path: str, content: str, *, content_var: str = "") -> None:
+def write_root_file(path: str, content: str, *, content_var: str = "") -> Change:
     """Write a system file idempotently via sudo tee (sets CHANGED=true on write)."""
-    _state.add({"type": "write_root_file", "path": path,
-                 "content": content, "content_var": content_var})
+    return _state.add({"type": "write_root_file", "path": path,
+                       "content": content, "content_var": content_var})
 
 
 def user_install(name: str, cmd: str, check_cmd: str = "") -> None:
@@ -316,19 +325,31 @@ def raw(bash: str) -> None:
 
 
 @contextlib.contextmanager
-def if_changed() -> Generator[None, None, None]:
-    """Context manager: wrap steps in 'if $CHANGED; then ... fi'.
-
-    Example:
-        with if_changed():
-            run("systemctl --user daemon-reload")
-    """
+def block(data: dict) -> Generator[None, None, None]:
+    """Collect the steps in a with-body into data["steps"]. For module authors."""
     _state._stack.append([])
     try:
         yield
     finally:
-        children = _state._stack.pop()
-        _state.add({"type": "if_changed", "steps": children})
+        data["steps"] = _state._stack.pop()
+        _state.add(data)
+
+
+def if_changed(*changes: Change) -> contextlib.AbstractContextManager:
+    """Context manager: run steps only if something changed.
+
+    With no arguments, any earlier change in the script counts. Pass handles to
+    react to those steps only.
+
+    Example:
+        unit = write_file("$HOME/.config/systemd/user/x.service", UNIT)
+        with if_changed(unit):
+            systemctl.daemon_reload(user=True)
+    """
+    for change in changes:
+        if not isinstance(change, Change):
+            raise TypeError(f"if_changed() takes handles from steps that can change, not {change!r}")
+    return block({"type": "if_changed", "watch": [c.step for c in changes]})
 
 
 def run_if_changed(cmd: str, die_message: str = "command failed") -> None:
@@ -349,6 +370,7 @@ class _Compiler:
         self.state = state
         self._needed: set[str] = set()
         self._needs_changed = False
+        self._tracked: dict[int, str] = {}  # id(step) → bash flag variable
 
     def _need(self, *helpers: str) -> None:
         for h in helpers:
@@ -366,9 +388,19 @@ class _Compiler:
                 self._needs_changed = True
             if t == "if_changed":
                 self._needs_changed = True
-                self._scan(s.get("steps", []))
+                for watched in s["watch"]:
+                    self._tracked.setdefault(id(watched), f"_changed_{len(self._tracked) + 1}")
+            self._scan(s.get("steps", []))
 
     def _step(self, s: dict) -> list[str]:
+        lines = self._guarded_step(s)
+        if flag := self._tracked.get(id(s)):
+            # Isolate this step's effect on CHANGED, then restore the script-wide value.
+            lines = ["_was_changed=$CHANGED; CHANGED=false", *lines,
+                     f"if $CHANGED; then {flag}=true; else CHANGED=$_was_changed; fi"]
+        return lines
+
+    def _guarded_step(self, s: dict) -> list[str]:
         lines = self._compile_step(s)
         label = _dry_run_labels.get(s["type"])
         if label and self.state.meta.get("dry_run"):
@@ -475,7 +507,9 @@ class _Compiler:
                 body += indent(self._step(child), 2)
             # bash rejects an if with no commands, so drop an empty block entirely
             if any(l.strip() and not l.lstrip().startswith("#") for b in body for l in b.splitlines()):
-                lines += ["if $CHANGED; then", *body, "fi"]
+                flags = [self._tracked[id(w)] for w in s["watch"]] or ["CHANGED"]
+                condition = " || ".join(f"${f}" for f in flags)
+                lines += [f"if {condition}; then", *body, "fi"]
 
         else:
             return None  # let registered module compilers try
@@ -520,6 +554,7 @@ class _Compiler:
 
         if self._needs_changed:
             out.append("CHANGED=false")
+            out += [f"{flag}=false" for flag in self._tracked.values()]
             # Helpers read $DRY_RUN; never inherit it from the environment.
             if not meta.get("dry_run"):
                 out.append("DRY_RUN=false")

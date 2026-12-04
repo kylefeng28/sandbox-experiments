@@ -162,6 +162,43 @@ def test_user_install_check_cmd_and_failure(sandbox, compile_script):
     assert "could not install broken" in result.stderr
 
 
+def test_if_changed_with_handles_only_reacts_to_those_steps(sandbox, compile_script):
+    a = write_file("$HOME/a", "1")
+    b = write_file("$HOME/b", "1")
+    with if_changed(a):
+        echo("A")
+    with if_changed(b):
+        echo("B")
+    with if_changed(a, b):
+        echo("EITHER")
+    with if_changed():
+        echo("ANY")
+    script_text = compile_script()
+    sandbox.run(script_text)
+
+    (sandbox.home / "b").write_text("edited\n")
+    lines = sandbox.run(script_text).stdout.splitlines()
+    assert "A" not in lines
+    assert {"B", "EITHER", "ANY"} <= set(lines)
+
+
+def test_tracking_keeps_earlier_global_change(sandbox, compile_script):
+    write_file("$HOME/first", "1")
+    second = write_file("$HOME/second", "1")
+    with if_changed(second):
+        echo("SECOND")
+    with if_changed():
+        echo("ANY")
+    (sandbox.home / "second").write_text("1\n")
+    lines = sandbox.run(compile_script()).stdout.splitlines()
+    assert "ANY" in lines and "SECOND" not in lines
+
+
+def test_if_changed_rejects_steps_without_a_handle():
+    with pytest.raises(TypeError):
+        if_changed(echo("x"))
+
+
 def test_if_changed_nests_steps(compile_script, assert_valid_bash):
     with if_changed():
         section("inner")

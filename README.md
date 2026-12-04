@@ -41,6 +41,8 @@ chmod(path, mode)                          # standalone chmod
 mkdir(path, mode="")                       # mkdir -p + optional chmod
 raw("bash block")                          # verbatim escape hatch
 with if_changed(): ...                     # block gated on $CHANGED
+cfg = write_file(...)                      # file and config steps return a handle
+with if_changed(cfg): ...                  # react to specific steps only
 run_if_changed("cmd")                      # shorthand for the above
 ```
 
