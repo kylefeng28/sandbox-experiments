@@ -34,6 +34,7 @@ from shellgen._core import (
     require_systemd_unit,
     write_file,
     write_root_file,
+    append_line,
     user_install,
     run,
     shell,

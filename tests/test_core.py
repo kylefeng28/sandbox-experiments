@@ -112,6 +112,26 @@ def test_write_root_file_expand(sandbox, compile_script):
     assert target.read_text() == 'User=alice\nNote="`literal`"\n'
 
 
+@pytest.mark.parametrize("existing", [None, "", "a\n", "no newline"])
+def test_append_line_once(sandbox, compile_script, existing):
+    target = sandbox.home / "rc"
+    if existing is not None:
+        target.write_text(existing)
+    line = """-e 'eval "$(mise activate)"' *"""
+    append_line("$HOME/rc", line)
+    script_text = compile_script()
+    sandbox.run(script_text)
+    sandbox.run(script_text)
+
+    before = (existing or "").splitlines()
+    assert target.read_text().splitlines() == [*before, line]
+
+
+def test_append_line_rejects_multiple_lines():
+    with pytest.raises(ValueError):
+        append_line("f", "a\nb")
+
+
 def test_run_dies_with_message(sandbox, compile_script):
     run("false", die_message="boom")
     echo("unreachable")

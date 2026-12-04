@@ -202,6 +202,28 @@ write_root_file() {
   CHANGED=true
 }"""
 
+_HELPER_APPEND_LINE = """\
+# append_line <path> <line>
+# Appends line unless the file already has it exactly; sets CHANGED=true when it appends.
+append_line() {
+  local path="$1" line="$2"
+  if [[ -f "$path" ]] && grep -qxF -- "$line" "$path"; then
+    echo "  $path: line already present"
+    return 0
+  fi
+  if $DRY_RUN; then
+    echo "[dry-run] append to $path: $line"
+    CHANGED=true
+    return 0
+  fi
+  mkdir -p "$(dirname "$path")"
+  # Don't glue onto a last line that has no newline
+  if [[ -s "$path" && -n "$(tail -c 1 "$path")" ]]; then echo >> "$path"; fi
+  printf '%s\\n' "$line" >> "$path" || die "could not append to $path"
+  echo "  appended to $path"
+  CHANGED=true
+}"""
+
 _HELPER_HAVE = """\
 # have <cmd>: true if cmd is on PATH or in common user-level bin dirs
 have() {
@@ -215,21 +237,24 @@ register(
         "have":            _HELPER_HAVE,
         "write_file":      _HELPER_WRITE_FILE,
         "write_root_file": _HELPER_WRITE_ROOT_FILE,
+        "append_line":     _HELPER_APPEND_LINE,
     },
     helper_deps={
         "write_file":      ["die"],
         "write_root_file": ["die"],
+        "append_line":     ["die"],
     },
     step_helper_needs={
         "require_commands":     ["die"],
         "require_systemd_unit": ["die"],
         "write_file":           ["write_file"],
         "write_root_file":      ["write_root_file"],
+        "append_line":          ["append_line"],
         "run":                  ["die"],
         "user_install":         ["have", "die"],
         "if_changed":           [],
     },
-    changed_setters={"write_file", "write_root_file"},
+    changed_setters={"write_file", "write_root_file", "append_line"},
     dry_run_labels={
         "run": lambda s: (s["command"].strip() if s["die_message"] == "command failed"
                           else s["die_message"]),
@@ -309,6 +334,13 @@ def write_root_file(
     return _state.add({"type": "write_root_file", "path": path, "content": content,
                        "content_var": content_var, "mode": mode,
                        "validate": validate, "expand": expand})
+
+
+def append_line(path: str, line: str) -> Change:
+    """Append one literal line to a file unless it is already there."""
+    if "\n" in line:
+        raise ValueError("append_line() takes a single line")
+    return _state.add({"type": "append_line", "path": path, "line": line})
 
 
 def user_install(name: str, cmd: str, check_cmd: str = "") -> None:
@@ -563,6 +595,9 @@ class _Compiler:
             if s["validate"]:
                 call += f" {_bash_dollar_quote(s['validate'])}"
             lines += [f"{cvar}={value}", call]
+
+        elif t == "append_line":
+            lines.append(f'append_line "{s["path"]}" {_bash_dollar_quote(s["line"])}')
 
         elif t == "user_install":
             name = s["name"]
