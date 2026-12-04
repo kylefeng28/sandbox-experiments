@@ -1,0 +1,514 @@
+#!/usr/bin/env python3
+"""shellgen core engine, base DSL functions, and module registration API."""
+
+from __future__ import annotations
+
+import contextlib
+from typing import Any, Callable, Generator
+
+# ── Module registration ───────────────────────────────────────────────────────
+#
+# Each module calls register() once at import time to contribute:
+#   helpers          - bash function snippets keyed by name
+#   helper_deps      - which helpers each helper itself depends on
+#   step_helper_needs - which helpers each step type requires
+#   step_compiler    - fn(step, compiler) → list[str] | None
+#   changed_setters  - step types that set CHANGED=true in the emitted bash
+
+_helpers: dict[str, str] = {}
+_helper_deps: dict[str, list[str]] = {}
+_step_helper_needs: dict[str, list[str]] = {}
+_step_compilers: list[Callable] = []
+_changed_setters: set[str] = set()
+
+
+def register(
+    *,
+    helpers: dict[str, str] | None = None,
+    helper_deps: dict[str, list[str]] | None = None,
+    step_helper_needs: dict[str, list[str]] | None = None,
+    step_compiler: Callable | None = None,
+    changed_setters: set[str] | None = None,
+) -> None:
+    """Register a module's contributions with the shellgen compiler.
+
+    Call this once at module import time. All arguments are optional.
+
+    helpers
+        Bash helper function snippets, keyed by helper name. Names must be
+        unique across all modules; the helper is emitted only when needed.
+    helper_deps
+        Other helpers that each helper depends on (resolved transitively).
+    step_helper_needs
+        Which helpers each step type requires to be emitted.
+    step_compiler
+        Callable(step: dict, compiler: _Compiler) → list[str] | None.
+        Return a list of bash lines for the step, or None to pass through
+        to the next registered compiler (or raise ValueError if none match).
+    changed_setters
+        Step types that may set CHANGED=true in the emitted bash. Used to
+        decide whether to emit ``CHANGED=false`` at the top of the script.
+    """
+    if helpers:
+        _helpers.update(helpers)
+    if helper_deps:
+        _helper_deps.update(helper_deps)
+    if step_helper_needs:
+        _step_helper_needs.update(step_helper_needs)
+    if step_compiler is not None:
+        _step_compilers.append(step_compiler)
+    if changed_setters:
+        _changed_setters.update(changed_setters)
+
+
+# ── Global step accumulator ───────────────────────────────────────────────────
+
+class _State:
+    def __init__(self) -> None:
+        self.meta: dict[str, Any] = {}
+        self.variables: list[dict] = []
+        self.steps: list[dict[str, Any]] = []
+        self._stack: list[list[dict]] = []  # context-manager nesting
+
+    def _target(self) -> list[dict]:
+        return self._stack[-1] if self._stack else self.steps
+
+    def add(self, step: dict) -> None:
+        self._target().append(step)
+
+
+_state = _State()
+
+
+def step(data: dict) -> None:
+    """Add a step dict to the current script. Convenience for module authors."""
+    _state.add(data)
+
+
+# ── Utilities ─────────────────────────────────────────────────────────────────
+
+def _bash_dollar_quote(s: str) -> str:
+    """Encode a string as a bash $'...' literal (no variable expansion)."""
+    table = {"\n": "\\n", "\r": "\\r", "\t": "\\t", "\\": "\\\\", "'": "\\'"}
+    return "$'" + "".join(table.get(c, c) for c in s) + "'"
+
+
+def _section_banner(title: str, width: int = 72) -> str:
+    dashes = "-" * max(0, width - len(title) - 7)
+    return f"# --- {title} {dashes}"
+
+
+def indent(lines: list[str], n: int = 2) -> list[str]:
+    """Indent non-blank lines by n spaces. Available to module step compilers."""
+    pad = " " * n
+    return [pad + l if l.strip() else l for l in lines]
+
+
+# ── Core bash helpers ─────────────────────────────────────────────────────────
+
+_HELPER_DIE = """\
+die() {
+  echo "error: $*" >&2
+  exit 1
+}"""
+
+_HELPER_WRITE_FILE = """\
+# write_file <path> <content>
+# Writes file only if content differs; sets CHANGED=true when it writes.
+write_file() {
+  local path="$1" content="$2"
+  if [[ -f "$path" && "$(<"$path")" == "$content" ]]; then
+    echo "  $path: already up to date"
+    return 0
+  fi
+  mkdir -p "$(dirname "$path")"
+  printf '%s\\n' "$content" > "$path" || die "could not write $path"
+  echo "  wrote $path"
+  CHANGED=true
+}"""
+
+_HELPER_WRITE_ROOT_FILE = """\
+# write_root_file <path> <content>
+# Writes a system file via sudo tee, only if content differs; sets CHANGED=true.
+write_root_file() {
+  local path="$1" content="$2"
+  if [[ -f "$path" ]] && [[ "$(cat "$path" 2>/dev/null)" == "$content" ]]; then
+    echo "  up to date: $path"
+    return
+  fi
+  sudo mkdir -p "$(dirname "$path")"
+  printf '%s\\n' "$content" | sudo tee "$path" >/dev/null \\
+    || die "could not write $path"
+  echo "  wrote $path"
+  CHANGED=true
+}"""
+
+_HELPER_HAVE = """\
+# have <cmd>: true if cmd is on PATH or in common user-level bin dirs
+have() {
+  local PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.mise/shims:$HOME/.opencode/bin"
+  command -v "$1" >/dev/null 2>&1
+}"""
+
+register(
+    helpers={
+        "die":             _HELPER_DIE,
+        "have":            _HELPER_HAVE,
+        "write_file":      _HELPER_WRITE_FILE,
+        "write_root_file": _HELPER_WRITE_ROOT_FILE,
+    },
+    helper_deps={
+        "write_file":      ["die"],
+        "write_root_file": ["die"],
+    },
+    step_helper_needs={
+        "require_commands":     ["die"],
+        "require_systemd_unit": ["die"],
+        "write_file":           ["write_file"],
+        "write_root_file":      ["write_root_file"],
+        "run":                  ["die"],
+        "user_install":         ["have", "die"],
+        "if_changed":           [],
+    },
+    changed_setters={"write_file", "write_root_file"},
+)
+
+
+# ── Base DSL functions ────────────────────────────────────────────────────────
+
+def script(
+    description: str = "",
+    shebang: str = "#!/usr/bin/env bash",
+    dry_run: bool = False,
+    **_ignored: Any,
+) -> None:
+    """Set script-level metadata (call once at the top).
+
+    dry_run=True adds a -n flag to the generated script; run() calls are
+    then wrapped in a dry-run guard. Unknown kwargs are silently ignored
+    so that old calls passing idempotent_note= or source_prelude= still work.
+    """
+    _state.meta.update(description=description, shebang=shebang, dry_run=dry_run)
+
+
+def var(name: str, value: str, export: bool = False) -> None:
+    """Declare a top-level bash variable. export=True emits 'export NAME=...'."""
+    _state.variables.append({"name": name, "value": value, "export": export})
+
+
+def section(title: str) -> None:
+    """Emit a section banner comment and an echo."""
+    _state.add({"type": "section", "title": title})
+
+
+def echo(message: str) -> None:
+    """Emit a plain echo."""
+    _state.add({"type": "echo", "message": message})
+
+
+def require_commands(*commands: str) -> None:
+    """Preflight: die if any of the given commands are not on PATH."""
+    _state.add({"type": "require_commands", "commands": list(commands)})
+
+
+def require_systemd_unit(unit: str, message: str = "") -> None:
+    """Preflight: die if the given systemd user unit is not found."""
+    _state.add({"type": "require_systemd_unit", "unit": unit,
+                 "message": message or f"{unit} not found"})
+
+
+def write_file(path: str, content: str, *, content_var: str = "") -> None:
+    """Write a config file idempotently (skips write if content matches)."""
+    _state.add({"type": "write_file", "path": path,
+                 "content": content, "content_var": content_var})
+
+
+def write_root_file(path: str, content: str, *, content_var: str = "") -> None:
+    """Write a system file idempotently via sudo tee (sets CHANGED=true on write)."""
+    _state.add({"type": "write_root_file", "path": path,
+                 "content": content, "content_var": content_var})
+
+
+def user_install(name: str, cmd: str, check_cmd: str = "") -> None:
+    """Install a user-level tool, skipping if already installed (via have()).
+
+    The install command is run via bash -c so pipelines work. check_cmd
+    defaults to name.
+
+    Example:
+        user_install("mise", "curl -fsSL https://mise.run | sh")
+        user_install("rustup", "curl -sSf https://sh.rustup.rs | sh -s -- -y",
+                     check_cmd="rustup")
+    """
+    _state.add({"type": "user_install", "name": name, "cmd": cmd,
+                 "check_cmd": check_cmd or name})
+
+
+def run(command: str, *, die_message: str = "command failed") -> None:
+    """Run a command; die with a message if it fails.
+
+    When the script is compiled with dry_run=True, run() wraps the command
+    in an if ! $DRY_RUN guard so -n mode prints instead of executing.
+    """
+    _state.add({"type": "run", "command": command, "die_message": die_message})
+
+
+def shell(cmd: str) -> None:
+    """Emit a command without a die guard.
+
+    For pipelines, complex redirects, and other constructs that cannot have
+    || die appended. Unlike run(), shell() always executes even in dry-run mode.
+    """
+    _state.add({"type": "shell", "cmd": cmd})
+
+
+def chmod(path: str, mode: str) -> None:
+    """Emit a standalone chmod."""
+    _state.add({"type": "chmod", "path": path, "mode": mode})
+
+
+def mkdir(path: str, mode: str = "") -> None:
+    """Create a directory (mkdir -p), optionally chmod it."""
+    _state.add({"type": "mkdir", "path": path, "mode": mode})
+
+
+def raw(bash: str) -> None:
+    """Emit a verbatim bash block (the escape hatch)."""
+    _state.add({"type": "raw", "bash": bash})
+
+
+@contextlib.contextmanager
+def if_changed() -> Generator[None, None, None]:
+    """Context manager: wrap steps in 'if $CHANGED; then ... fi'.
+
+    Example:
+        with if_changed():
+            run("systemctl --user daemon-reload")
+    """
+    _state._stack.append([])
+    try:
+        yield
+    finally:
+        children = _state._stack.pop()
+        _state.add({"type": "if_changed", "steps": children})
+
+
+def run_if_changed(cmd: str, die_message: str = "command failed") -> None:
+    """Sugar for: with if_changed(): run(cmd)."""
+    with if_changed():
+        run(cmd, die_message=die_message)
+
+
+# ── Compiler ──────────────────────────────────────────────────────────────────
+
+_SEPARATOR = "# " + "-" * 70
+_HEADER_STRICT_MODE = "set -euo pipefail"
+_HEADER_HELPERS = "# --- Helpers ----------------------------------------------------------"
+
+
+class _Compiler:
+    def __init__(self, state: _State) -> None:
+        self.state = state
+        self._needed: set[str] = set()
+        self._needs_changed = False
+
+    def _need(self, *helpers: str) -> None:
+        for h in helpers:
+            if h not in self._needed:
+                self._needed.add(h)
+                for dep in _helper_deps.get(h, []):
+                    self._need(dep)
+
+    def _scan(self, steps: list[dict]) -> None:
+        for s in steps:
+            t = s.get("type", "")
+            for h in _step_helper_needs.get(t, []):
+                self._need(h)
+            if t in _changed_setters:
+                self._needs_changed = True
+            if t == "if_changed":
+                self._needs_changed = True
+                self._scan(s.get("steps", []))
+
+    def _step(self, s: dict) -> list[str]:
+        t = s["type"]
+        lines = self._builtin_step(s)
+        if lines is not None:
+            return lines
+        for fn in _step_compilers:
+            lines = fn(s, self)
+            if lines is not None:
+                return lines
+        raise ValueError(f"Unknown step type: {t!r}")
+
+    def _builtin_step(self, s: dict) -> list[str] | None:  # noqa: C901
+        t = s["type"]
+        lines: list[str] = []
+
+        if t == "section":
+            title = s["title"]
+            lines += ["", _section_banner(title), "", f'echo "{title}..."', ""]
+
+        elif t == "echo":
+            lines.append(f'echo "{s["message"]}"')
+
+        elif t == "require_commands":
+            cmds = " ".join(s["commands"])
+            lines += [
+                f"for _cmd in {cmds}; do",
+                '  command -v "$_cmd" >/dev/null 2>&1 || die "$_cmd not found"',
+                "done",
+            ]
+
+        elif t == "require_systemd_unit":
+            unit, msg = s["unit"], s["message"]
+            lines += [
+                f'systemctl --user cat "{unit}" >/dev/null 2>&1 \\',
+                f'  || die "{msg}"',
+            ]
+
+        elif t == "write_file":
+            path = s["path"]
+            content = s["content"].rstrip("\n")
+            cvar = s.get("content_var") or f"_content_{abs(hash(path)) % 10000:04d}"
+            lines += [
+                f"{cvar}={_bash_dollar_quote(content)}",
+                f'write_file "{path}" "${{{cvar}}}"',
+            ]
+
+        elif t == "write_root_file":
+            path = s["path"]
+            content = s["content"].rstrip("\n")
+            cvar = s.get("content_var") or f"_rcontent_{abs(hash(path)) % 10000:04d}"
+            lines += [
+                f"{cvar}={_bash_dollar_quote(content)}",
+                f'write_root_file "{path}" "${{{cvar}}}"',
+            ]
+
+        elif t == "user_install":
+            name = s["name"]
+            check_cmd = s["check_cmd"]
+            cmd_q = _bash_dollar_quote(s["cmd"])
+            lines += [
+                f'if have "{check_cmd}"; then',
+                f'  echo "  already installed: {name}"',
+                "else",
+                f'  echo "Installing {name}..."',
+                f"  bash -c {cmd_q} \\",
+                f'    || die "could not install {name}"',
+                "fi",
+            ]
+
+        elif t == "run":
+            cmd = s["command"].strip()
+            msg = s["die_message"]
+            cmd_lines = cmd.splitlines()
+            if len(cmd_lines) == 1:
+                run_body = [f"{cmd} \\", f'  || die "{msg}"']
+            else:
+                run_body = cmd_lines[:-1] + [cmd_lines[-1] + " \\", f'  || die "{msg}"']
+            if self.state.meta.get("dry_run"):
+                lines += ["if ! $DRY_RUN; then"]
+                lines += indent(run_body, 2)
+                lines += ["else", f'  echo "[dry-run] {msg}"', "fi"]
+            else:
+                lines += run_body
+
+        elif t == "shell":
+            lines.append(s["cmd"].rstrip())
+
+        elif t == "chmod":
+            lines.append(f'chmod {s["mode"]} "{s["path"]}"')
+
+        elif t == "mkdir":
+            lines.append(f'mkdir -p "{s["path"]}"')
+            if s.get("mode"):
+                lines.append(f'chmod {s["mode"]} "{s["path"]}"')
+
+        elif t == "raw":
+            lines.append(s["bash"].rstrip())
+
+        elif t == "if_changed":
+            lines += ["if $CHANGED; then"]
+            for child in s["steps"]:
+                lines += indent(self._step(child), 2)
+            lines += ["fi"]
+
+        else:
+            return None  # let registered module compilers try
+
+        return lines
+
+    def compile(self) -> str:
+        self._scan(self.state.steps)
+
+        meta = self.state.meta
+        out: list[str] = []
+
+        out.append(meta.get("shebang", "#!/usr/bin/env bash"))
+        if desc := meta.get("description", ""):
+            out += ["", f"# {desc}"]
+        out += ["", _HEADER_STRICT_MODE, ""]
+
+        if meta.get("dry_run"):
+            out += [
+                "DRY_RUN=false",
+                'while getopts ":n" opt; do',
+                '  case "$opt" in',
+                "    n) DRY_RUN=true ;;",
+                "  esac",
+                "done",
+                "shift $((OPTIND - 1))",
+                "",
+            ]
+
+        if self._needed:
+            out += [_HEADER_HELPERS, ""]
+            ranks = {k: i for i, k in enumerate(_helpers)}
+            for h in sorted(self._needed, key=lambda k: ranks.get(k, 999)):
+                out += [_helpers[h], ""]
+            out += [_SEPARATOR, ""]
+
+        if self.state.variables:
+            for v in self.state.variables:
+                prefix = "export " if v.get("export") else ""
+                out.append(f'{prefix}{v["name"]}="{v["value"]}"')
+            out.append("")
+
+        if self._needs_changed:
+            out += ["CHANGED=false", ""]
+
+        for s in self.state.steps:
+            out += self._step(s)
+
+        # Collapse consecutive blank lines
+        result: list[str] = []
+        prev_blank = False
+        for line in out:
+            blank = not line.strip()
+            if blank and prev_blank:
+                continue
+            result.append(line)
+            prev_blank = blank
+
+        return "\n".join(result).rstrip() + "\n"
+
+
+# ── Emit ──────────────────────────────────────────────────────────────────────
+
+import sys
+from pathlib import Path
+
+
+def _emit() -> None:
+    result = _Compiler(_state).compile()
+    argv = sys.argv[1:]
+    if "-o" in argv:
+        idx = argv.index("-o")
+        if idx + 1 < len(argv):
+            p = Path(argv[idx + 1])
+            p.write_text(result)
+            p.chmod(p.stat().st_mode | 0o111)
+            print(f"wrote {p}", file=sys.stderr)
+            return
+    sys.stdout.write(result)

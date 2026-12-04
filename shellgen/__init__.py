@@ -1,0 +1,50 @@
+"""shellgen - Python DSL that compiles to idempotent bash setup scripts.
+
+Usage in a DSL file::
+
+    from shellgen import *
+
+    script("Set up KDE desktop")
+    var("CONFIG_DIR", "${XDG_CONFIG_HOME:-$HOME/.config}")
+    section("KDE config")
+    kde_config("kxkbrc", "Layout", "Options", "caps:escape_shifted_capslock")
+    systemctl.enable("sshd.service")
+
+Compile::
+
+    python myscript.py -o myscript.sh   # direct
+    python -m shellgen myscript.py -o myscript.sh  # via runner
+"""
+
+import atexit
+
+from shellgen._core import (
+    # registration API (for module authors)
+    register,
+    step,
+    indent,
+    # DSL functions
+    script,
+    var,
+    section,
+    echo,
+    require_commands,
+    require_systemd_unit,
+    write_file,
+    write_root_file,
+    user_install,
+    run,
+    shell,
+    chmod,
+    mkdir,
+    raw,
+    if_changed,
+    run_if_changed,
+    # internals needed by __main__
+    _emit,
+)
+
+from shellgen.kde import kde_config
+from shellgen.systemctl import systemctl
+
+atexit.register(_emit)

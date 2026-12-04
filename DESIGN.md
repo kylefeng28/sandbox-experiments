@@ -158,8 +158,54 @@ A colored step announcement matching arch-script style:
 printf '\033[1;32m  -> %s\033[0m\n' "message"
 ```
 
-## Deferred / Architecture
+## Module system
 
-- **Multi-file / library mode**: When a shellgen DSL file is `import`-ed (not run directly), the `atexit` handler fires for the sub-module too. Need a way to suppress it (e.g. a flag, or exposing a `no_emit()` call, or checking `__name__`). Needed for splitting large scripts into logical modules.
-- **Package manager steps**: `pacman(*pkgs)` and `aur(*pkgs)` wrappers that emit idempotent `pacman -S --needed` / `yay -S --needed` calls, possibly with a preflight check that the AUR helper is installed.
-- **Testing**: pytest cases that call DSL functions, capture the compiled output, and assert on specific lines or patterns. Would catch regressions like the `run_if_changed` and `scriptgen` bugs above.
+Each module in `shellgen/` owns its bash snippets, step compiler, and Python
+DSL functions in one file. Modules call `register()` once at import time:
+
+```python
+from shellgen._core import _state, register
+
+_HELPER_FOO = "foo() { ...; }"
+
+def _compile(step, compiler):
+    if step["type"] != "foo":
+        return None
+    return [f'foo "{step["arg"]}"']
+
+register(
+    helpers={"foo": _HELPER_FOO},
+    helper_deps={"foo": ["die"]},
+    step_helper_needs={"foo": ["foo"]},
+    step_compiler=_compile,
+    changed_setters={"foo"},  # if foo sets CHANGED=true in bash
+)
+
+def foo(arg: str) -> None:
+    _state.add({"type": "foo", "arg": arg})
+```
+
+The `step_compiler` function takes `(step: dict, compiler: _Compiler)` and
+returns `list[str] | None`. Return `None` to pass the step to the next
+registered compiler.
+
+Built-in modules:
+- `shellgen/kde.py` — `kde_config()`
+- `shellgen/systemctl.py` — `systemctl` singleton
+
+Planned:
+- `shellgen/arch.py` — `pacman()`, `aur()`
+
+Both KDE and systemctl are re-exported from `shellgen/__init__.py` so
+`from shellgen import *` picks them up automatically.
+
+## Deferred
+
+- **Multi-file DSL imports**: Importing one DSL file from another would
+  double-fire atexit. A `library_mode()` call or `__shellgen_library__ = True`
+  sentinel in the imported file could suppress it.
+- **Testing**: pytest cases that compile a DSL string and assert on output
+  lines. Would catch regressions like the past `run_if_changed`/`scriptgen` bugs.
+- **`append_line(path, line)`**: Idempotent line append (grep-then-append).
+- **`config_if_desktop(desktop, package)`**: Context manager that skips a block
+  if the given `.desktop` file is not installed in `/usr/share/applications`.
