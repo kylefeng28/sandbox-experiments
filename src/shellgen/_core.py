@@ -750,7 +750,9 @@ class _Compiler:
 
 # ── Emit ──────────────────────────────────────────────────────────────────────
 
+import os
 import sys
+import traceback
 from pathlib import Path
 
 
@@ -780,14 +782,21 @@ def _emit() -> None:
     if _failed:
         print("shellgen: DSL script failed; nothing written", file=sys.stderr)
         return
-    result = _Compiler(_state).compile()
-    argv = sys.argv[1:]
-    if "-o" in argv:
-        idx = argv.index("-o")
-        if idx + 1 < len(argv):
-            p = Path(argv[idx + 1])
-            p.write_text(result)
-            p.chmod(p.stat().st_mode | 0o111)
-            print(f"wrote {p}", file=sys.stderr)
-            return
-    sys.stdout.write(result)
+    try:
+        result = _Compiler(_state).compile()
+        argv = sys.argv[1:]
+        if "-o" in argv:
+            idx = argv.index("-o")
+            if idx + 1 < len(argv):
+                p = Path(argv[idx + 1])
+                p.write_text(result)
+                p.chmod(p.stat().st_mode | 0o111)
+                print(f"wrote {p}", file=sys.stderr)
+                return
+        sys.stdout.write(result)
+    except Exception:
+        # An exception raised inside atexit leaves the exit status at 0.
+        traceback.print_exc()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(1)

@@ -29,8 +29,6 @@ One commit per item.
 
 ## Known issues
 
-- A compile error (such as an unknown step type) is raised inside `atexit`, so
-  the process still exits with status 0.
 - `python -m shellgen --help`, or a missing input file, can still run the
   `atexit` hook; `--help` prints an empty script after the usage text.
 - `var()` values and `die_message` strings are not escaped.

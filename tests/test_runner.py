@@ -46,6 +46,14 @@ def test_failed_dsl_emits_nothing(run_python, tmp_path, failure):
     assert not target.exists()
 
 
+def test_compile_error_exits_nonzero(run_python, tmp_path):
+    target = tmp_path / "out.sh"
+    result = run_python(SOURCE + "step({'type': 'nope'})\n", "-o", str(target))
+    assert result.returncode == 1
+    assert "Unknown step type: 'nope'" in result.stderr
+    assert not target.exists()
+
+
 def test_clean_exit_still_emits(run_python):
     assert 'echo "hi"' in run_python(SOURCE + "import sys; sys.exit(0)\n").stdout
 
