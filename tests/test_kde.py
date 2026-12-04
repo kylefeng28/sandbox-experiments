@@ -25,6 +25,14 @@ def test_expands_variables_and_keeps_spaces(sandbox, compile_script):
     assert (sandbox.home / "kde_rc_General_Key With Space").read_text() == "my value"
 
 
+def test_dry_run_does_not_write(sandbox, compile_script):
+    script(dry_run=True)
+    kde_config("rc", "G", "K", "v")
+    result = sandbox.run(compile_script(), "-n")
+    assert "[dry-run] set G/K in rc" in result.stdout
+    assert sandbox.calls("kwriteconfig6") == []
+
+
 def test_write_failure_dies(sandbox, compile_script):
     sandbox.fake("kwriteconfig6", "exit 1")
     kde_config("rc", "G", "K", "v")

@@ -34,7 +34,6 @@ def test_system_unit_uses_sudo(sandbox, compile_script):
     assert sandbox.calls("sudo")
 
 
-@pytest.mark.xfail(strict=True, reason="-n does not guard systemctl steps")
 def test_dry_run_does_not_call_systemctl(sandbox, compile_script):
     script(dry_run=True)
     systemctl.enable("a.service", user=True)

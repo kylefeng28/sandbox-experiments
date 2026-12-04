@@ -47,6 +47,10 @@ register(
         "aur":    ["_aur_helper"],
     },
     step_compiler=_compile,
+    dry_run_labels={
+        "pacman": lambda s: "pacman install " + " ".join(s["pkgs"]),
+        "aur":    lambda s: "aur install " + " ".join(s["pkgs"]),
+    },
 )
 
 

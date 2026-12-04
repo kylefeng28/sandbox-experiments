@@ -29,6 +29,9 @@ def _compile(s: dict, compiler) -> list[str] | None:
 register(
     step_helper_needs={"systemctl": ["die"]},
     step_compiler=_compile,
+    dry_run_labels={
+        "systemctl": lambda s: f'systemctl {s["action"]} {s["unit"]}'.strip(),
+    },
 )
 
 

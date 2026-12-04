@@ -14,12 +14,14 @@ from typing import Any, Callable, Generator
 #   step_helper_needs - which helpers each step type requires
 #   step_compiler    - fn(step, compiler) → list[str] | None
 #   changed_setters  - step types that set CHANGED=true in the emitted bash
+#   dry_run_labels   - step types to skip under -n, with a fn(step) → description
 
 _helpers: dict[str, str] = {}
 _helper_deps: dict[str, list[str]] = {}
 _step_helper_needs: dict[str, list[str]] = {}
 _step_compilers: list[Callable] = []
 _changed_setters: set[str] = set()
+_dry_run_labels: dict[str, Callable] = {}
 
 
 def register(
@@ -29,6 +31,7 @@ def register(
     step_helper_needs: dict[str, list[str]] | None = None,
     step_compiler: Callable | None = None,
     changed_setters: set[str] | None = None,
+    dry_run_labels: dict[str, Callable] | None = None,
 ) -> None:
     """Register a module's contributions with the shellgen compiler.
 
@@ -48,6 +51,10 @@ def register(
     changed_setters
         Step types that may set CHANGED=true in the emitted bash. Used to
         decide whether to emit ``CHANGED=false`` at the top of the script.
+    dry_run_labels
+        Mutating step types, each with a Callable(step) → str. In dry-run mode
+        the step is skipped and the description printed instead. Leave out step
+        types whose bash helper checks $DRY_RUN itself.
     """
     if helpers:
         _helpers.update(helpers)
@@ -59,6 +66,8 @@ def register(
         _step_compilers.append(step_compiler)
     if changed_setters:
         _changed_setters.update(changed_setters)
+    if dry_run_labels:
+        _dry_run_labels.update(dry_run_labels)
 
 
 # ── Global step accumulator ───────────────────────────────────────────────────
@@ -121,6 +130,11 @@ write_file() {
     echo "  $path: already up to date"
     return 0
   fi
+  if $DRY_RUN; then
+    echo "[dry-run] write $path"
+    CHANGED=true
+    return 0
+  fi
   mkdir -p "$(dirname "$path")"
   printf '%s\\n' "$content" > "$path" || die "could not write $path"
   echo "  wrote $path"
@@ -135,6 +149,11 @@ write_root_file() {
   if [[ -f "$path" ]] && [[ "$(cat "$path" 2>/dev/null)" == "$content" ]]; then
     echo "  up to date: $path"
     return
+  fi
+  if $DRY_RUN; then
+    echo "[dry-run] write $path (sudo)"
+    CHANGED=true
+    return 0
   fi
   sudo mkdir -p "$(dirname "$path")"
   printf '%s\\n' "$content" | sudo tee "$path" >/dev/null \\
@@ -171,6 +190,13 @@ register(
         "if_changed":           [],
     },
     changed_setters={"write_file", "write_root_file"},
+    dry_run_labels={
+        "run": lambda s: (s["command"].strip() if s["die_message"] == "command failed"
+                          else s["die_message"]),
+        "mkdir": lambda s: f'mkdir {s["path"]}',
+        "chmod": lambda s: f'chmod {s["mode"]} {s["path"]}',
+        "user_install": lambda s: f'install {s["name"]}',
+    },
 )
 
 
@@ -184,8 +210,9 @@ def script(
 ) -> None:
     """Set script-level metadata (call once at the top).
 
-    dry_run=True adds a -n flag to the generated script; run() calls are
-    then wrapped in a dry-run guard. Unknown kwargs are silently ignored
+    dry_run=True adds a -n flag to the generated script, under which mutating
+    steps only report what they would do. raw() and shell() are opaque to
+    shellgen and always execute; check $DRY_RUN inside them. Unknown kwargs are silently ignored
     so that old calls passing idempotent_note= or source_prelude= still work.
     """
     _state.meta.update(description=description, shebang=shebang, dry_run=dry_run)
@@ -247,8 +274,8 @@ def user_install(name: str, cmd: str, check_cmd: str = "") -> None:
 def run(command: str, *, die_message: str = "command failed") -> None:
     """Run a command; die with a message if it fails.
 
-    When the script is compiled with dry_run=True, run() wraps the command
-    in an if ! $DRY_RUN guard so -n mode prints instead of executing.
+    When the script is compiled with dry_run=True, -n mode prints instead of
+    executing.
     """
     _state.add({"type": "run", "command": command, "die_message": die_message})
 
@@ -331,6 +358,14 @@ class _Compiler:
                 self._scan(s.get("steps", []))
 
     def _step(self, s: dict) -> list[str]:
+        lines = self._compile_step(s)
+        label = _dry_run_labels.get(s["type"])
+        if label and self.state.meta.get("dry_run"):
+            message = _bash_dollar_quote(f"[dry-run] {label(s)}")
+            return ["if ! $DRY_RUN; then", *indent(lines), "else", f"  echo {message}", "fi"]
+        return lines
+
+    def _compile_step(self, s: dict) -> list[str]:
         t = s["type"]
         lines = self._builtin_step(s)
         if lines is not None:
@@ -407,12 +442,7 @@ class _Compiler:
                 run_body = [f"{cmd} \\", f'  || die "{msg}"']
             else:
                 run_body = cmd_lines[:-1] + [cmd_lines[-1] + " \\", f'  || die "{msg}"']
-            if self.state.meta.get("dry_run"):
-                lines += ["if ! $DRY_RUN; then"]
-                lines += indent(run_body, 2)
-                lines += ["else", f'  echo "[dry-run] {msg}"', "fi"]
-            else:
-                lines += run_body
+            lines += run_body
 
         elif t == "shell":
             lines.append(s["cmd"].rstrip())
@@ -476,7 +506,11 @@ class _Compiler:
             out.append("")
 
         if self._needs_changed:
-            out += ["CHANGED=false", ""]
+            out.append("CHANGED=false")
+            # Helpers read $DRY_RUN; never inherit it from the environment.
+            if not meta.get("dry_run"):
+                out.append("DRY_RUN=false")
+            out.append("")
 
         for s in self.state.steps:
             out += self._step(s)

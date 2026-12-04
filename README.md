@@ -18,7 +18,7 @@ python -m shellgen examples/kde-rdp.py -o out.sh
 ```python
 from shellgen import *
 
-script("description", dry_run=False)       # call once at the top
+script("description", dry_run=False)       # dry_run adds -n (raw/shell still run)
 var("NAME", "value", export=False)         # top-level bash variable
 section("title")                           # banner + echo
 echo("message")                            # plain echo

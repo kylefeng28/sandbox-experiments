@@ -111,6 +111,27 @@ def test_dry_run_guards_run_but_not_shell(sandbox, compile_script):
     assert (sandbox.home / "from_run").exists()
 
 
+def test_dry_run_reports_only_pending_writes(sandbox, compile_script):
+    script(dry_run=True)
+    write_file("$HOME/f", "x")
+    with if_changed():
+        run("true", die_message="follow-up")
+    script_text = compile_script()
+
+    pending = sandbox.run(script_text, "-n").stdout
+    assert "[dry-run] write" in pending and "[dry-run] follow-up" in pending
+
+    sandbox.run(script_text)
+    settled = sandbox.run(script_text, "-n").stdout
+    assert "[dry-run]" not in settled
+
+
+def test_dry_run_env_var_is_ignored_without_the_flag(sandbox, compile_script):
+    write_file("$HOME/f", "x")
+    sandbox.run("export DRY_RUN=true\n" + compile_script())
+    assert (sandbox.home / "f").exists()
+
+
 def test_mkdir_and_chmod(sandbox, compile_script):
     mkdir("$HOME/private", mode="700")
     raw('echo x > "$HOME/private/key"')
@@ -182,7 +203,6 @@ def known_bug(reason):
     return pytest.mark.xfail(reason=reason, strict=True)
 
 
-@known_bug("-n only guards run(); other mutating steps still execute")
 @pytest.mark.parametrize("add_step", [
     lambda: write_file("$HOME/f", "x"),
     lambda: write_root_file("$HOME/f", "x"),

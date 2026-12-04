@@ -19,6 +19,11 @@ kde_config() {
       return 0
     fi
   fi
+  if $DRY_RUN; then
+    echo "[dry-run] set $group/$key in $file"
+    CHANGED=true
+    return 0
+  fi
   kwriteconfig6 --file "$file" --group "$group" --key "$key" "$value" \\
     || die "could not set $group/$key in $file"
   echo "  $file: set $group/$key"

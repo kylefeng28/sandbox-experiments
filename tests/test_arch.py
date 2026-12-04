@@ -47,7 +47,6 @@ def test_aur_without_helper_fails(sandbox, compile_script):
     assert "unreachable" not in result.stdout
 
 
-@pytest.mark.xfail(strict=True, reason="-n does not guard pacman/aur steps")
 def test_dry_run_does_not_install(sandbox, compile_script):
     sandbox.fake("paru")
     script(dry_run=True)
