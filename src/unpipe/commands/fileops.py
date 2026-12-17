@@ -43,19 +43,27 @@ def h_ln(st: State, c: Cmd) -> Res:
 
 
 def h_install(st: State, c: Cmd) -> Res:
-    flags, pos = parse_args(c.argv[1:], {"-m", "--mode", "-o", "--owner", "-g", "--group", "-t", "--target-directory"})
+    """`install` = mkdir -p + cp + chmod in one go: the usual way to drop a binary into ~/.local/bin."""
+    flags, pos = parse_args(c.argv[1:], {"-m", "--mode", "-o", "--owner", "-g", "--group", "-t", "--target-directory", "-S", "--suffix"})
     mode = flag_val(flags, "-m", "--mode")
+    if has_flag(flags, "-o", "--owner", "-g", "--group"):
+        st.warn("install -o/-g ownership flags are ignored: files will belong to the user running unpipe")
+    if has_flag(flags, "-b", "--backup", "-T", "--no-target-directory"):
+        return unknown(st, c, "unsupported install option (backup / no-target-directory)")
     if has_flag(flags, "-d", "--directory"):
         for p in pos:
-            st.add(A.MakeDir(path=st.abspath(p)))
+            st.add(A.MakeDir(path=st.abspath(p), mode=mode))
+            st.produced.add(st.abspath(p))
         return Res("", 0)
-    if len(pos) < 2 and not flag_val(flags, "-t", "--target-directory"):
+    tdir = flag_val(flags, "-t", "--target-directory")
+    if len(pos) < (1 if tdir else 2):
         return unknown(st, c, "unsupported install form")
     srcs, dest = srcs_dest(pos, flags)
+    dest_is_dir = bool(tdir) or dest.endswith("/") or len(srcs) > 1
     if has_flag(flags, "-D"):
-        st.add(A.MakeDir(path=st.abspath(posixpath.dirname(dest.rstrip("/")) if len(srcs) == 1 and not dest.endswith("/") else dest)))
-    for s in srcs:
-        st.add(A.FileOp(op="copy", src=st.abspath(s), dest=st.abspath(dest) + ("/" if dest.endswith("/") else ""), mode=mode or "755"))
+        st.add(A.MakeDir(path=st.abspath(dest if dest_is_dir else posixpath.dirname(dest.rstrip("/")) or ".")))
+    for s_ in srcs:
+        st.add(A.FileOp(op="install", src=st.abspath(s_), dest=st.abspath(dest) + ("/" if dest_is_dir else ""), mode=mode or "755"))
     st.produced.add(st.abspath(dest))
     return Res("", 0)
 

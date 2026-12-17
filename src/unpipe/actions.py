@@ -88,9 +88,10 @@ class Extract(Action):
 class MakeDir(Action):
     kind = "mkdir"
     path: str = ""
+    mode: str | None = None
 
     def describe(self):
-        return f"mkdir -p {self.path}"
+        return f"mkdir -p {self.path}" + (f" (mode {self.mode})" if self.mode else "")
 
 
 @dataclass
@@ -104,6 +105,56 @@ class FileOp(Action):
     def describe(self):
         m = f" (mode {self.mode})" if self.mode else ""
         return f"{self.op} {self.src} -> {self.dest}{m}"
+
+
+@dataclass
+class Decompress(Action):
+    """Single-file decompression (zstd/gzip/xz/bz2), e.g. the left half of `zstd -dc x | tar -x`."""
+    kind = "decompress"
+    src: str = ""
+    dest: str = ""
+    format: str = "zstd"
+
+    def describe(self):
+        return f"decompress ({self.format}) {self.src} -> {self.dest}"
+
+
+@dataclass
+class Dearmor(Action):
+    """`gpg --dearmor`: ASCII-armored key -> binary keyring file (done natively, gpg not needed)."""
+    kind = "dearmor-key"
+    risk = MEDIUM
+    src: str = ""
+    dest: str = ""
+
+    def describe(self):
+        return f"convert PGP key {self.src} into keyring {self.dest}"
+
+
+@dataclass
+class GpgImport(Action):
+    kind = "gpg-import"
+    risk = MEDIUM
+    path: str = ""
+    homedir: str | None = None
+    keyring: str | None = None
+
+    def describe(self):
+        where = self.keyring or self.homedir or "default keyring"
+        return f"import PGP key {self.path} into {where}"
+
+
+@dataclass
+class GpgVerify(Action):
+    """Signature check. Assumed to succeed; the executor aborts the whole run if it doesn't."""
+    kind = "gpg-verify"
+    sig: str = ""
+    path: str = ""
+    homedir: str | None = None
+    keyring: str | None = None
+
+    def describe(self):
+        return f"verify PGP signature {self.sig} of {self.path}"
 
 
 @dataclass

@@ -11,6 +11,7 @@ import re
 
 from . import actions as A
 from . import commands as C
+from . import textutil
 from .hostinfo import HostInfo
 from .shparse import (AndOr, Arith, Case, CmdSub, Simple, FuncDef, Group, If, Lexer, Lit, Loop,
                       ParseError, Pipeline, Seq, Unk, Var, parse, render_word)
@@ -92,6 +93,7 @@ class Interp:
             "command": self.b_lookup, "type": self.b_lookup, "which": self.b_lookup,
             "uname": self.b_uname, "id": self.b_id, "whoami": self.b_id, "arch": self.b_uname,
             "dirname": self.b_pathfn, "basename": self.b_pathfn, "tr": self.b_tr, "head": self.b_head,
+            "tail": self.b_tail, "cut": self.b_cut,
             "sed": self.b_sed, "awk": self.b_awk, "grep": self.b_grep, "egrep": self.b_grep, "fgrep": self.b_grep,
             "ldd": self.b_ldd, "getconf": self.b_getconf, "source": self.b_source, ".": self.b_source,
             "eval": self.b_eval, "xargs": self.b_unknown,
@@ -513,7 +515,10 @@ class Interp:
         if not argv:
             return Res("")
         st.priv = priv
-        c = Cmd(argv=argv, stdin=inp.stream if inp else None, stdin_text=inp.out if inp else None,
+        text_in = inp.out if inp and not inp.stream else None     # a stream carries bytes, not known text
+        if text_in is None and heredoc is not None:      # here-string / heredoc feeds text filters
+            text_in = heredoc
+        c = Cmd(argv=argv, stdin=inp.stream if inp else None, stdin_text=text_in,
                 piped_out=piped_out, capture=capture, out_mode=mode, out_path=path, heredoc=heredoc, raw=" ".join(argv))
         name = argv[0]
         if name in st.funcs:
@@ -587,6 +592,11 @@ class Interp:
         from .state import parse_args
         flags, pos = parse_args(c.argv[1:], set())
         text = c.heredoc if c.heredoc is not None else c.stdin_text
+        if text is None and c.stdin is not None and not any(f == "-a" for f, _ in flags):
+            for p in pos:       # raw bytes from an earlier pipeline stage (curl / gpg --dearmor): a file copy
+                self.st.add(A.FileOp(op="copy", src=c.stdin.path, dest=self.st.abspath(p)))
+                self.st.produced.add(self.st.abspath(p))
+            return Res("", 0)
         if text is None:
             return C.unknown(self.st, c, "tee with unknown input")
         for p in pos:
@@ -683,22 +693,16 @@ class Interp:
         fn = posixpath.dirname if c.argv[0] == "dirname" else posixpath.basename
         return Res((fn(a[0]) or ".") + "\n", 0)
 
-    def b_tr(self, c):
-        t, a = c.stdin_text, [x for x in c.argv[1:] if not x.startswith("-")]
-        if t is None or len(a) != 2:
-            return Res(None, 0)
-        up, lo = {"[:upper:]", "A-Z"}, {"[:lower:]", "a-z"}
-        if a[0] in up and a[1] in lo:
-            return Res(t.lower(), 0)
-        if a[0] in lo and a[1] in up:
-            return Res(t.upper(), 0)
-        return Res(None, 0)
-
-    def b_head(self, c):
+    def _filter(self, c, fn):
         t = c.stdin_text
-        if t is not None and c.argv[1:] in (["-1"], ["-n1"], ["-n", "1"]):
-            return Res(t.split("\n", 1)[0] + "\n", 0)
-        return Res(None, 0)
+        out = fn(t, c.argv[1:]) if t is not None else None
+        return Res(out, 0 if out is not None else None)
+
+    def b_tr(self, c): return self._filter(c, textutil.tr)
+
+    def b_head(self, c): return self._filter(c, textutil.head)
+    def b_tail(self, c): return self._filter(c, textutil.tail)
+    def b_cut(self, c): return self._filter(c, textutil.cut)
 
     def b_sed(self, c):
         if any(a.startswith("-i") or a == "--in-place" for a in c.argv[1:]):
