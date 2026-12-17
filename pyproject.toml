@@ -6,6 +6,9 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 
+[project.optional-dependencies]
+bashlex = ["bashlex>=0.18"]    # alternative parser backend / cross-check (see --parser, --cross-check)
+
 [project.scripts]
 unpipe = "unpipe.cli:main"
 

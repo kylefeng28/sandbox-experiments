@@ -1,18 +1,37 @@
 # unpipe
-unpipe: safer alternative to curl + bash
 
-`unpipe` reads a `curl ... | bash` installer script without running it, works out what it
-would do on this machine, and lets you review that plan before running it.
+`curl … | bash` runs whatever the server sends you, with your privileges, before you can look at it.
+`unpipe` fetches the script but **never executes it**. It parses the shell, answers the questions
+installers ask about your machine (OS, arch, distro, libc, which tools exist), and reduces the script to
+the thing it actually does: a short, reviewable list of actions. Optionally it then performs
+those actions itself, natively, with guardrails.
 
-It parses the script, answers the questions installers ask about your machine
-(OS, arch, distro, libc, installed tools, etc), and reduces the script to a reviewable list of actions.
-If you ask it to, it then performs those actions itself, natively, with guardrails.
+```
+$ unpipe --plan "curl -fsSL https://example.com/install.sh | sh -s -- -y"
+unpipe plan for https://example.com/install.sh
+  host:    linux/amd64 distro=debian pkg=apt
+  script:  sha256 88bc…
+  risk:    MEDIUM   executable: yes
+
+What it actually does on this machine:
+   1. [low]     create scratch directory $UNPIPE_TMP/tmp1
+   2. [medium]  download https://github.com/acme/tool/releases/latest/download/tool_linux_amd64.tar.gz -> $UNPIPE_TMP/tmp1/tool.tgz
+   3. [low]     extract $UNPIPE_TMP/tmp1/tool.tgz into $UNPIPE_TMP/tmp1
+   4. [low]     copy $UNPIPE_TMP/tmp1/tool -> $HOME/.local/bin/tool (mode 755)
+   5. [medium]  add to ~/.bashrc: export PATH="$HOME/.local/bin:$PATH"
+```
+
+## Usage
 
 ```sh
-uv run unpipe https://example.com/install.sh
-# or
-curl -fsSL https://example.com/install.sh | uv run unpipe
+uv run unpipe <url | file | - | "curl … | sh -s -- args">   # plan, then (on a terminal) ask whether to run it
+curl -fsSL https://example.com/install.sh | uv run unpipe    # same, script read from stdin; the prompt uses /dev/tty
+uv run unpipe --plan <same>                                  # analyze only; nothing is executed
+uv run unpipe --run  <same>                                  # plan, confirm (or -y), then do it natively
 ```
+
+Flags go straight after the command (`uv run unpipe --plan URL`); a leading `--` (`uv run unpipe -- --plan URL`) is accepted too.
+Without `uv`: `PYTHONPATH=src python3 -m unpipe …`. Python ≥ 3.10, no third-party dependencies.
 
 ## Flags
 
@@ -33,25 +52,38 @@ Execution:
 - `--allow-path DIR` permit writes under another directory
 - `--modify-shell` allow appending to shell rc files
 - `--allow-exec` allow running a binary the script downloaded
-- `--allow-insecure` permit insecure http downloads
+- `--allow-insecure` permit insecure http downloads (alias `--allow-http`)
+
+With no mode flag unpipe shows the plan and, if it can talk to a terminal (stdout is a tty and stdin or `/dev/tty` is
+available, so it works for `curl … | unpipe`), asks `Run this plan? [y/N]`. Otherwise (CI, redirected output) it only prints
+the plan. `--plan` and `--run` are mutually exclusive; `--run` never skips the prompt unless `-y` is given. Plans with
+blockers are never run (exit 3).
 
 ## How it works
 
-- `fetch.py` loads a script from URL, file, or stdin
-- `shparse.py` parses the bash subset used by installers into an AST. Unsupported syntax raises `ParseError` rather than guessing.
-- `hostinfo.py` detects platform, arch, distro, libc, package manager and tools.
-- `interp.py` walks the AST against `HostInfo`, resolving probes, tests, loops,
-  functions and `case` branches, and records side effects as `Action`s. Anything undecidable is marked conditional.
-- `commands/` maps known tools to actions: `network` (curl, wget), `extract`
-  (tar, unzip), `shell` (mkdir, rm, touch, mktemp), `fileops` (cp, mv, ln,
-  install, chmod), `packages` (apt, pacman, dnf/yum, zypper, apk, brew), and
-  `verify` (sha256sum).
-- `actions.py` is the action model. `executor.py` carries out actions using
-  guardrails, avoiding running in a shell directly. `pkgmgr.py`, `github.py`,
-  `render.py` and `cli.py` support that.
+| module | job |
+| --- | --- |
+| `fetch.py` | Load the script from a URL / file / stdin, or pull the URL and `-s -- args` out of a pasted one-liner. https only, 5 MiB cap. |
+| `shparse.py` | Side-effect-free bash parser → AST (pipelines, `if`/`case`/loops, functions, heredocs, `[[ ]]`, arrays, `$(( ))`, …). Unsupported syntax raises, it never guesses. |
+| `hostinfo.py` | Platform / arch / distro / libc / package manager / installed tools. Overridable to plan for another machine. |
+| `interp.py` | Abstract interpreter. Resolves `uname`, `/etc/os-release`, `command -v`, string tests, `case`, functions, `shift`/arg loops against `HostInfo`; records every side effect as an `Action` instead of doing it. |
+| `commands/` | Intent handlers, one module per tool family: `network` (curl, wget), `extract` (tar, unzip, zstd/gzip/xz/bzip2 incl. pipes into tar), `textparsing` (head, tail, cut, tr, grep, **sed**, **awk**), `shell` (mkdir, rm, touch, mktemp, **find**), `fileops` (cp, mv, ln, install, chmod), `packages` (apt, pacman, dnf/yum, zypper, apk, brew), `verify` (gpg, apt-key, sha256sum). To add a command, write `h_foo(st, c)` and list it in that module's `HANDLERS`. |
+| `sedlib.py` / `awklib.py` | Pure sed and awk subset engines (no processes). They evaluate filters on known text, and `sedlib` also applies `sed -i` edits natively. |
+| `actions.py` | The IR: `Download`, `Extract`, `FileOp`, `PackageInstall`, `WriteFile`, `ShellRcEdit`, … each with a risk level. |
+| `executor.py`, `pkgmgr.py`, `github.py` | Performs actions with plain Python (no shell). Package managers get an argv built from validated names; GitHub release downloads are checked against the digest GitHub published. |
+| `parsing/` | Pluggable parser backends behind one interface (see below), plus shellcheck linting and cross-checking. |
+| `render.py`, `cli.py` | Report and CLI. |
 
-Anything unpipe cannot map to a known action becomes a blocker, and a plan with
-blockers is refused before it touches anything.
+### What it will not do for you
+
+Anything it can't map to a known action becomes a **blocker**, and running refuses the whole plan before
+touching anything:
+
+* `eval`, `source`, `sh -c`, `curl | sh` inside the script, interpreters (`python -c`, `perl`, …)
+* unknown commands, sed/awk programs that run commands or write files (`w`, `e`, `system()`, `print > f`, `-f`), `curl` that *uploads* data, `tar -I prog`
+* values that depend on a live response (`VERSION=$(curl …/latest)`) or an unknowable probe → marked `[conditional]`
+* executing something the script downloaded (`RunBinary`): refused unless `--allow-exec`
+* editing `~/.bashrc` & co: skipped unless `--modify-shell` (the line is printed so you can add it yourself)
 
 ### Decompression, keys and `install`
 
@@ -88,9 +120,8 @@ GitHub's published digest verified when available; package manager must match th
 ## Development
 
 ```sh
-uv run python -m unittest discover -s tests -t .
+PYTHONPATH=src python3 -m unittest discover -s tests -t .
 ```
-
 
 
 ## sed, awk and find
@@ -113,3 +144,22 @@ if the command's output is computable (e.g. `head`/`sed`/`awk` on known text) it
 `Unknown` blocker whose risk comes from the path: `/tmp`, `/var/tmp`, scratch dir -> LOW; under `$HOME` -> MEDIUM; anything else,
 a path containing `..`, or a path whose start is unresolved -> HIGH. A partly unknown path is judged by its known directory
 prefix (`$HOME/.local/share/<unknown>` is MEDIUM). `> /dev/null` is ignored.
+
+## Parsers
+
+The interpreter consumes one AST (defined in `shparse.py`); *backends* in `parsing/` produce it:
+
+| Backend | What it is | Status |
+|---|---|---|
+| `builtin` (default) | our own lexer/parser for the bash subset installers use | zero dependencies; parses all 9 sample installers |
+| `bashlex` | adapter over the [`bashlex`](https://pypi.org/project/bashlex/) package (`pip install bashlex`, or the `bashlex` extra) | structure comes from bashlex, but each word is re-lexed by our word lexer so quoting semantics match. bashlex itself rejects `[[ ]]`, `(( ))`, `case`, `$#`, quoted heredoc delimiters and more, so it parses **none** of the 9 sample installers; failures fail closed |
+| shellcheck | **not a backend**: it emits diagnostics, not a syntax tree | used as an independent syntax check (SC1xxx errors) |
+
+`--parser bashlex` selects a backend. `--cross-check` parses the script with every other available parser and asks shellcheck
+whether it is syntactically valid; any structural disagreement, or a validity disagreement with shellcheck, adds an `Unknown`
+blocker, because "we parsed it differently from bash" is the failure that matters for a tool like this. A second parser that merely
+can't handle the script is only a note on stderr. Shellcheck agrees with the built-in parser's accept/reject verdict on all 9 samples.
+
+Adding a backend: implement `parse(src) -> shparse.Seq`, register it in `parsing.FACTORIES`, and the interpreter (including nested
+`$(...)` bodies), `--parser` and `--cross-check` pick it up. `tests/test_parsing.py` compares the skeletons of every parser on shared
+snippets; its bashlex and shellcheck tests are skipped when those aren't installed.

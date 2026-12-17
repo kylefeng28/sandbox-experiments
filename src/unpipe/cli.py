@@ -6,7 +6,9 @@ import argparse
 import json
 import sys
 
-from . import __version__, fetch, hostinfo
+from . import __version__, fetch, hostinfo, parsing
+from . import actions as A
+from .parsing import crosscheck
 from .executor import ExecError, Executor, Options
 from .interp import analyze
 from .render import render
@@ -24,12 +26,16 @@ def _build_parser() -> argparse.ArgumentParser:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true", help="only analyze and show what the script would do; never execute")
     mode.add_argument("--run", action="store_true", help="show the plan, then perform it natively (asks first unless -y)")
+    ap.add_argument("--parser", default="builtin", choices=list(parsing.FACTORIES),
+                    help="shell parser backend (default: builtin; bashlex needs `pip install bashlex`)")
+    ap.add_argument("--cross-check", action="store_true",
+                    help="also parse with the other available parsers and shellcheck; a disagreement blocks execution")
     ap.add_argument("--json", action="store_true", help="print the plan as JSON (implies --plan)")
     ap.add_argument("--arg", action="append", default=[], help="extra argument passed to the script (repeatable)")
     ap.add_argument("--os", dest="os_", help="analyze for another OS (linux|darwin)")
     ap.add_argument("--arch", help="analyze for another arch (amd64|arm64)")
     ap.add_argument("--distro", help="analyze for another distro id (debian, arch, fedora, ...)")
-    ap.add_argument("--allow-insecure", action="store_true", help="allow insecure http (not recommended)")
+    ap.add_argument("--allow-insecure", "--allow-http", action="store_true", help="permit plain http (not recommended)")
     ap.add_argument("-y", "--yes", action="store_true", help="with --run: don't ask for confirmation")
     ap.add_argument("--dry-run", action="store_true", help="walk through the steps without changing anything")
     ap.add_argument("--allow-exec", action="store_true", help="allow running binaries the script downloaded or installed")
@@ -78,12 +84,20 @@ def main(argv: list | None = None) -> int:
     ns.source = source
 
     try:
+        parsing.use(ns.parser)
         host = hostinfo.detect().with_overrides(ns.os_, ns.arch, ns.distro)
         src = fetch.load(ns.source, ns.arg, ns.allow_insecure)
         plan = analyze(src.text, host, src.origin, src.args)
     except (ValueError, OSError) as e:
         print(f"unpipe: {e}", file=sys.stderr)
         return 2
+    if ns.cross_check:
+        rep = crosscheck.cross_check(src.text, primary=ns.parser)
+        for n in rep.notes:
+            print(f"unpipe: cross-check: {n}", file=sys.stderr)
+        for d in rep.disagreements:
+            plan.warnings.append(f"parser cross-check: {d}")
+            plan.actions.append(A.Unknown(command="<script>", reason=f"parsers disagree: {d}"))
 
     if ns.json:
         print(json.dumps(plan.to_dict(), indent=2))

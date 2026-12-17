@@ -792,6 +792,16 @@ class Parser:
         return Simple(assigns, words, redirs)
 
 
+def lex_word(text: str) -> Word:
+    """Split the source text of ONE shell word into Lit/Var/CmdSub parts (quoting preserved).
+    Used by alternative parser backends that find word boundaries themselves."""
+    lx = Lexer(text)
+    w = lx._word()
+    if lx.i < len(text):
+        raise ParseError(f"cannot lex word {text!r}")
+    return w
+
+
 def parse(src: str) -> Seq:
     lx = Lexer(src)
     try:

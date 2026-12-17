@@ -13,7 +13,8 @@ from . import actions as A
 from . import commands as C
 from .hostinfo import HostInfo
 from .shparse import (AndOr, Arith, ArrayLit, Case, CmdSub, Simple, FuncDef, Group, If, Lexer, Lit, Loop,
-                      ParseError, Pipeline, Seq, Unk, Var, parse, render_word)
+                      ParseError, Pipeline, Seq, Unk, Var, render_word)
+from .parsing import parse
 from .state import LATE_VARS, MISSING, UNRES, Cmd, Res, State, Stream
 
 MAX_STEPS = 20000
