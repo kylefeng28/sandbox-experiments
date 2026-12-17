@@ -44,11 +44,15 @@ script text ──parsing/──▶ AST (shparse nodes) ──interp.py──▶
 - `sedlib.py`, `awklib.py`, `commands/textparsing.py` — pure sed/awk/head/tail/cut/tr engines on *known text*.
 - `history.py` — per-source version store (sha256 + dates + script text, kept as data); `plandiff.py` — summary of parsed-plan
   changes between two versions (the old script is re-analyzed now, not replayed from storage).
+- `viewer.py` — pager (`$UNPIPE_PAGER`/`$PAGER`/`less`) + ANSI diff and shell highlighting; `shellrun.py` — the confirmed unsafe fallback.
 - `cli.py` — flags `--plan`, `--run`, `--parser`, `--[no-]cross-check` (default on); no flag = plan then prompt via `/dev/tty`.
 
 ## Invariants — do not break these
 
 1. **Never execute the analyzed script**, and never feed script content to a shell. The executor uses argv lists only.
+   The single exception is `shellrun.py`, the *user-confirmed* fallback when the plan has blockers: `cli._unsafe_fallback`
+   asks on the terminal (not answered by `-y`, never under `--dry-run`/`--plan`/`--json`, refuses with no tty) before running the
+   original script in a shell. Don't add any other path to it.
 2. **Fail closed.** Anything not understood becomes an `Unknown` action (a blocker). An empty analysis, an analyzer
    crash, an unparseable script, and an unconditional `exit` all become blockers/warnings. Never add a path that silently
    drops a command.

@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 
-from . import __version__, fetch, history, hostinfo, parsing, plandiff
+from . import __version__, fetch, history, hostinfo, parsing, plandiff, shellrun, viewer
 from . import actions as A
 from .parsing import crosscheck
 from .executor import ExecError, Executor, Options
@@ -36,7 +36,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-history", action="store_true", help="don't read or write the per-source history/cache")
     ap.add_argument("--history-dir", metavar="DIR", help="where history is kept (default: $XDG_STATE_HOME/unpipe)")
     ap.add_argument("--as", dest="as_", metavar="ID", help="track history under this name instead of the script's URL/path")
-    ap.add_argument("--diff", action="store_true", help="when the script changed since the last run, always show the text diff")
+    ap.add_argument("--diff", action="store_true", help="when the script changed since the last run, always show the text diff (in a pager on a terminal)")
     ap.add_argument("--json", action="store_true", help="print the plan as JSON (implies --plan)")
     ap.add_argument("--arg", action="append", default=[], help="extra argument passed to the script (repeatable)")
     ap.add_argument("--os", dest="os_", help="analyze for another OS (linux|darwin)")
@@ -77,6 +77,20 @@ def _can_prompt() -> bool:
         return False
 
 
+def _ask_yes(prompt: str) -> bool:
+    answer = _tty_input(prompt)
+    return bool(answer) and answer.strip().lower() in ("y", "yes")
+
+
+def _offer_script(ns, src) -> None:
+    """No earlier version to compare with: offer to read the script itself (syntax colored, in a pager)."""
+    if ns.json or not _can_prompt():
+        return
+    lines = src.text.count("\n") + 1
+    if _ask_yes(f"\nShow the script ({lines} lines) before going on? [y/N] "):
+        viewer.show(src.text, "script")
+
+
 def _list_history(ns) -> int:
     src = ns.source
     if src == "-":
@@ -99,22 +113,23 @@ def _list_history(ns) -> int:
 def _track_history(ns, src, plan, host):
     """Record this script, compare it with the version last run, and print what changed.
     Returns (History, source id) when tracking is on, else (None, None)."""
-    if ns.no_history:
-        return None, None, None
-    ident = ns.as_ or history.identity(ns.source, src.origin)
+    ident = None if ns.no_history else (ns.as_ or history.identity(ns.source, src.origin))
     if ident is None:
+        _offer_script(ns, src)
         return None, None, None
     h = history.History(ns.history_dir)
     try:
         baseline, cur, is_new = h.record_seen(ident, src.text, plan.sha256, src.args, plan.max_risk, len(plan.blockers()))
     except OSError as e:
         print(f"unpipe: history disabled ({e})", file=sys.stderr)
+        _offer_script(ns, src)
         return None, None, None
     info = {"source": ident, "new": is_new, "baseline": baseline.sha256 if baseline else None}
     sha8 = plan.sha256[:8]
     if baseline is None:
         print(f"history: first time this source has been seen (sha256 {sha8}); recorded." if is_new else
               f"history: seen before ({history.short_date(cur.first_seen)}), never run; no other version on record.")
+        _offer_script(ns, src)
         return h, ident, info
     if baseline.sha256 == plan.sha256:
         print(f"history: unchanged since you last ran it on {history.short_date(baseline.last_ok_run)} (sha256 {sha8}).")
@@ -139,15 +154,36 @@ def _track_history(ns, src, plan, host):
     diff = plandiff.unified(old_text, src.text, f"previous ({history.short_date(baseline.last_ok_run or baseline.last_seen)} {baseline.sha256[:8]})",
                             f"current ({sha8})")
     if ns.diff:
-        print("\n" + diff)
+        print()
+        viewer.show(diff, "diff")
     elif _can_prompt() and not ns.json:
-        answer = _tty_input("\nShow the full text diff against that version? [y/N] ")
-        if answer and answer.strip().lower() in ("y", "yes"):
-            print("\n" + diff)
+        if _ask_yes("\nShow the full text diff against that version? [y/N] "):
+            viewer.show(diff, "diff")
     else:
         print("  (pass --diff to see the text diff)")
     print()
     return h, ident, info
+
+
+def _unsafe_fallback(ns, src, plan, blockers, note_run) -> int:
+    """The plan can't be performed under the guardrails. Offer (never assume) to run the original script in a shell."""
+    refuse = "\nRefusing to run: the plan contains steps unpipe can't perform safely. Review the script by hand."
+    if ns.dry_run:
+        print(refuse, file=sys.stderr)
+        return 3
+    print(f"\nunpipe can't run this under its guardrails: {len(blockers)} step(s) above are unknown, unverifiable or blocked.\n"
+          f"You can still run the ORIGINAL script in a {shellrun.pick_shell(src.text)} shell. That is exactly what `curl | sh` would do:\n"
+          "no guardrails, no checksum pins, full access to your account.")
+    answer = _tty_input("Run the original script in a shell anyway? [y/N] ")     # -y deliberately does not answer this
+    if answer is None or answer.strip().lower() not in ("y", "yes"):
+        print(refuse, file=sys.stderr)
+        return 3
+    print()
+    rc = shellrun.run(src.text, src.args)
+    note_run("ok" if rc == 0 else "failed")
+    if rc:
+        print(f"\nunpipe: the script exited with status {rc}", file=sys.stderr)
+    return rc
 
 
 def main(argv: list | None = None) -> int:
@@ -206,9 +242,14 @@ def main(argv: list | None = None) -> int:
     interactive = _can_prompt()
     if not ns.run and not interactive:
         return 0                    # default mode off a terminal: behave like --plan
+    def note_run(status: str):
+        if hist and not ns.dry_run:
+            try:
+                hist.record_run(ident, plan.sha256, status)
+            except OSError:
+                pass
     if blockers:
-        print("\nRefusing to run: the plan contains steps unpipe can't perform safely. Review the script by hand.", file=sys.stderr)
-        return 3
+        return _unsafe_fallback(ns, src, plan, blockers, note_run)
     if not (ns.yes or ns.dry_run):
         answer = _tty_input("\nRun this plan? [y/N] ") if (interactive or ns.run) else None
         if answer is None:
@@ -217,12 +258,6 @@ def main(argv: list | None = None) -> int:
         if answer.strip().lower() not in ("y", "yes"):
             print("aborted.")
             return 1
-    def note_run(status: str):
-        if hist and not ns.dry_run:
-            try:
-                hist.record_run(ident, plan.sha256, status)
-            except OSError:
-                pass
     try:
         print()
         ex.execute()

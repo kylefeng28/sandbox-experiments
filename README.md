@@ -56,8 +56,19 @@ Execution:
 
 With no mode flag unpipe shows the plan and, if it can talk to a terminal (stdout is a tty and stdin or `/dev/tty` is
 available, so it works for `curl … | unpipe`), asks `Run this plan? [y/N]`. Otherwise (CI, redirected output) it only prints
-the plan. `--plan` and `--run` are mutually exclusive; `--run` never skips the prompt unless `-y` is given. Plans with
-blockers are never run (exit 3).
+the plan. `--plan` and `--run` are mutually exclusive; `--run` never skips the prompt unless `-y` is given.
+
+**Reviewing the script.** If there is no earlier version of the script to compare with (first time seen, or it came from
+stdin) unpipe asks `Show the script (N lines) before going on? [y/N]` and opens it, syntax colored, in a pager. When it changed
+since you last ran it, the diff prompt (see *History*) opens a colored diff in the pager, as `yay` does for AUR packages.
+The pager is `$UNPIPE_PAGER`, else `$PAGER`, else `less` (run with `LESS=FRX` unless you set `LESS`); colors respect `NO_COLOR`.
+Off a terminal the text is printed plain.
+
+**Plans with blockers.** unpipe never silently drops or guesses a step. If the plan has blockers it does not run the guardrailed
+plan; instead it says so and asks `Run the original script in a shell anyway? [y/N]`. Yes runs the *original* script with
+`sh`/`bash` (per its shebang) exactly as `curl | sh` would: **no guardrails**, full access to your account, the script's
+exit status is returned. `-y` deliberately does not answer this question, `--dry-run` never falls back, and with no terminal
+to ask on it refuses (exit 3). A shell run is recorded in the history as a run (`ok`/`failed`).
 
 ## How it works
 
@@ -222,7 +233,8 @@ Show the full text diff against that version? [y/N]
 
 * The old script is **re-analyzed with the current host and the current unpipe**, so the two plans are directly comparable
   (the summary compares parsed steps, not text). A cosmetic edit says "what it does is unchanged".
-* On a terminal it asks before printing the text diff; `--diff` always prints it (also off a terminal); otherwise it hints.
+* On a terminal it asks before showing the text diff, which opens colored in a pager; `--diff` always shows it (plain when not
+  on a terminal); otherwise it hints.
 * Flags: `--history` (list recorded versions for a source), `--no-history`, `--history-dir DIR`, `--as ID`, `--diff`.
   `--json` includes a `history` object with the same summary. Scripts read from stdin aren't tracked.
 * Only `--run`/an accepted prompt that actually executes counts as a run (`--plan` and `--dry-run` don't); failed runs are

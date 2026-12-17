@@ -18,6 +18,8 @@ Historical notes from the original implementation. See `README.md` for current f
    from stdin; leading `--` (from `uv run unpipe -- …`) is accepted.
 11. History/change detection: `history.py` + `plandiff.py`, CLI flags `--history/--no-history/--history-dir/--as/--diff`,
     synthetic older samples + seeding script in `examples/`.
+12. Colored diff / script shown in a pager (`viewer.py`); no previous version → offer to show the script; plans with blockers
+    now offer (never assume) running the original script in a shell (`shellrun.py`, `cli._unsafe_fallback`) instead of refusing outright.
 10. Verification provenance: checksum/gpg steps show exact digests, key fingerprints and the URL/variable/manifest each value
     comes from; executor logs digests, fingerprints and signers and enforces the planned key. `--cross-check` is now the default.
 9. `parsing/` package: `Backend` interface, `builtin`, optional `bashlex` adapter (words re-lexed with our lexer),
