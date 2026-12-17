@@ -81,8 +81,9 @@ GitHub's published digest verified when available; package manager must match th
   `codex`, `herdr`, `hermes`: all parse and none comes out silently clean, but most end up with `[conditional]` steps
   (version looked up at run time, `od`/ELF probes, `jq` over a manifest) and so are *plan-only*. That is the
   intended failure mode: you see what it would do and what it can't vouch for.
-* Not yet: resolving "latest version" lookups at run time, `gpg`/`cosign` verification, following nested
-  scripts (`--follow`), `sha256sum`-and-compare flows, associative arrays.
+* Not yet: resolving "latest version" lookups at run time, `cosign`/`minisign` verification, following nested
+  scripts (`--follow`), `sha256sum`-and-compare flows, associative arrays. Indexed arrays (`a=(…)`, `a+=(…)`, `"${a[@]}"`,
+  `${#a[@]}`, `${a[N]}`) are supported.
 
 ## Development
 

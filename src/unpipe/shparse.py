@@ -33,6 +33,12 @@ class CmdSub:
 
 
 @dataclass
+class ArrayLit:
+    """name=(a b "c d"): the element words, kept unevaluated."""
+    words: list
+
+
+@dataclass
 class Unk:
     text: str
 
@@ -56,6 +62,8 @@ def render_word(w: Word) -> str:
             out.append("${%s%s}" % (p.name, (p.op or "") if p.op != "len" else ""))
         elif isinstance(p, CmdSub):
             out.append("$(%s)" % p.script.strip())
+        elif isinstance(p, ArrayLit):
+            out.append("(" + " ".join(render_word(x) for x in p.words) + ")")
         else:
             out.append(p.text)
     return "".join(out)
@@ -433,6 +441,13 @@ class Lexer:
         return Lit("$")
 
     def _param(self, body: str, quoted: bool):
+        m = re.fullmatch(r"(#?)([A-Za-z_]\w*)\[(@|\*|\d+)\]", body)      # ${a[@]} ${#a[@]} ${a[2]}
+        if m:
+            if m[1]:
+                return Var(m[2], "alen", quoted=quoted)
+            if m[3] in ("@", "*"):
+                return Var(m[2], "arr@", quoted=quoted)
+            return Var(m[2], "idx", [Lit(m[3])], quoted=quoted)
         if body.startswith("#") and len(body) > 1 and (body[1].isalpha() or body[1] == "_"):
             return Var(body[1:], "len", quoted=quoted)
         j = 0
@@ -605,7 +620,7 @@ class Parser:
             self.p += 1
             return self._with_redirs(Group(body, True))
         # name() { ... }
-        if (tok[0] == "word" and k is not None and self.p + 2 < len(self.t)
+        if (tok[0] == "word" and k is not None and "=" not in k and self.p + 2 < len(self.t)
                 and self.t[self.p + 1] == ("op", "(") and self.t[self.p + 2] == ("op", ")")):
             self.p += 3
             return FuncDef(k, self._func_body())
@@ -748,13 +763,19 @@ class Parser:
             self.p += 1
             last = w[-1] if w else None
             if isinstance(last, Lit) and not last.quoted and last.text.endswith("=") and self.is_op("("):
-                self.p += 1                       # array literal: name=(a b c) -- contents are not evaluated
+                self.p += 1                       # array literal: name=(a b "c d")
+                elems = []
                 while self.peek() and not self.is_op(")"):
+                    t2 = self.peek()
+                    if t2[0] == "word":
+                        elems.append(t2[1])
+                    elif t2[0] != "nl":
+                        raise ParseError("unsupported syntax inside array literal")
                     self.p += 1
                 if not self.is_op(")"):
                     raise ParseError("unterminated array literal")
                 self.p += 1
-                w = w + [Unk("(array)")]
+                w = w + [ArrayLit(elems)]
             if not words and w and isinstance(w[0], Lit) and not w[0].quoted:
                 m = re.match(r"^([A-Za-z_]\w*)(\+?)=", w[0].text)
                 if m:

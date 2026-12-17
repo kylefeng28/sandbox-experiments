@@ -13,7 +13,7 @@ from . import actions as A
 from . import commands as C
 from . import textutil
 from .hostinfo import HostInfo
-from .shparse import (AndOr, Arith, Case, CmdSub, Simple, FuncDef, Group, If, Lexer, Lit, Loop,
+from .shparse import (AndOr, Arith, ArrayLit, Case, CmdSub, Simple, FuncDef, Group, If, Lexer, Lit, Loop,
                       ParseError, Pipeline, Seq, Unk, Var, parse, render_word)
 from .state import LATE_VARS, MISSING, UNRES, Cmd, Res, State, Stream
 
@@ -48,6 +48,11 @@ NOOP = {"set", "shopt", "umask", "ulimit", "wait", "hash", "clear", "stty", "tpu
         "unalias", "sync", "disown", "bind", "complete"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ash", "ksh", "fish"}
 INTERPRETERS = {"python", "python3", "perl", "ruby", "node", "php", "lua"}
+
+
+def word_lit_first(words) -> str | None:
+    w = words[0] if words else None
+    return w[0].text if w and len(w) == 1 and isinstance(w[0], Lit) else None
 
 
 def _strip_prefix(v: str, pat: str, longest: bool) -> str:
@@ -156,6 +161,18 @@ class Interp:
             if v is MISSING and name in LATE_VARS:
                 v = "$" + name
         op = p.op
+        if op in ("arr@", "alen", "idx"):
+            if v is None:
+                return None
+            items = v if isinstance(v, list) else ([] if v is MISSING or v == "" else [v])
+            if op == "alen":
+                return str(len(items))
+            if op == "arr@":
+                return " ".join(items)
+            i = int(p.arg[0].text)
+            return items[i] if i < len(items) else ""
+        if isinstance(v, list):               # $arr == ${arr[0]}
+            v = v[0] if v else MISSING
         if op is None:
             return "" if v is MISSING else v
         if op == "len":
@@ -208,6 +225,8 @@ class Interp:
             elif isinstance(p, CmdSub):
                 v, split = self.capture(p.script), not p.quoted
                 fallback = f"{UNRES}$({' '.join(p.script.split())[:40]})\u27e7"
+            elif isinstance(p, ArrayLit):
+                v, split, fallback = None, False, f"{UNRES}(array)\u27e7"
             else:
                 v, split, fallback = None, False, f"{UNRES}{p.text[:40]}\u27e7"
             if v is None:
@@ -224,6 +243,16 @@ class Interp:
     def expand_args(self, words) -> list:
         args = []
         for w in words:
+            if len(w) == 1 and isinstance(w[0], Var) and w[0].op == "arr@" and w[0].quoted:
+                v = self.st.env.get(w[0].name, MISSING)
+                if v is None:
+                    self.st.dirty = True
+                    args.append(f"{UNRES}{w[0].name}[@]\u27e7")
+                elif isinstance(v, list):
+                    args.extend(v)
+                elif v is not MISSING and v != "":
+                    args.append(v)
+                continue
             if len(w) == 1 and isinstance(w[0], Var) and w[0].name == "@" and w[0].op is None:
                 args.extend(self.st.args)       # "$@": one field per argument, zero when there are none
                 continue
@@ -474,6 +503,20 @@ class Interp:
                 mode, path = ("discard", "&2") if target.isdigit() else ("write", target)
         return mode, path, heredoc
 
+    def _assign_array(self, name: str, lit: ArrayLit):
+        st = self.st
+        items = self.expand_args(lit.words)
+        append = name.endswith("+")
+        name = name.rstrip("+")
+        cur = st.env.get(name, MISSING)
+        if append and cur is None:
+            st.env[name] = None
+        elif st.dirty:
+            st.env[name] = None
+        else:
+            base = [] if (not append or cur is MISSING) else (cur if isinstance(cur, list) else [cur])
+            st.env[name] = base + items
+
     def exec_simple(self, node: Simple, inp: Res | None, piped_out: bool, capture: bool) -> Res:
         st = self.st
         st.dirty, st.priv = False, False
@@ -483,6 +526,9 @@ class Interp:
             for name, w in node.assigns:
                 st.dirty = False
                 self.cap_rc = 0
+                if len(w) == 1 and isinstance(w[0], ArrayLit):
+                    self._assign_array(name, w[0])
+                    continue
                 val = self.expand_str(w)
                 if name.endswith("+"):               # name+=value
                     name, cur = name[:-1], st.env.get(name[:-1], "")
@@ -492,6 +538,17 @@ class Interp:
                 st.env[name] = None if st.dirty else val
                 rc = self.cap_rc
             return Res("", rc)
+        decl = word_lit_first(node.words)
+        if decl in ("local", "declare", "typeset", "export", "readonly"):
+            kept = []
+            for w in node.words:
+                last = w[-1] if w else None
+                if isinstance(last, ArrayLit) and len(w) >= 2 and isinstance(w[-2], Lit) and w[-2].text.endswith("="):
+                    st.dirty = False
+                    self._assign_array(w[-2].text[:-1] if not w[-2].text.endswith("+=") else w[-2].text[:-1], last)
+                else:
+                    kept.append(w)
+            node = Simple(node.assigns, kept, node.redirs)
         argv = self.expand_args(node.words)
         if not argv:
             return Res("")
