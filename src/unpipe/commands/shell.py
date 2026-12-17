@@ -1,14 +1,21 @@
+"""Basic shell/filesystem utilities: mkdir, rm, touch, mktemp, find."""
+
 from __future__ import annotations
+
+import re
 
 from .. import actions as A
 from ..state import Cmd, Res, State, flag_val, has_flag, parse_args
+from .common import unknown
+from .fileops import MODE_RE
 
 
 def h_mkdir(st: State, c: Cmd) -> Res:
-    _, pos = parse_args(c.argv[1:], {"-m", "--mode"})
+    flags, pos = parse_args(c.argv[1:], {"-m", "--mode"})
+    mode = flag_val(flags, "-m", "--mode")
     for p in pos:
         if p:
-            st.add(A.MakeDir(path=st.abspath(p)))
+            st.add(A.MakeDir(path=st.abspath(p), mode=mode))
             st.produced.add(st.abspath(p))
     return Res("", 0)
 
@@ -40,9 +47,101 @@ def h_touch(st: State, c: Cmd) -> Res:
 def h_mktemp(st: State, c: Cmd) -> Res:
     parse_args(c.argv[1:], {"-p", "--tmpdir", "-t"})
     path = st.new_tmp()
-    st.add(A.MakeTemp(path=path))
+    st.add(A.MakeTemp(path=path))  # executor creates it as a dir; files are created on first write
     return Res(path + "\n", 0)
 
 
-HANDLERS = {"mkdir": h_mkdir, "rm": h_rm, "touch": h_touch, "mktemp": h_mktemp}
+# ---- find --------------------------------------------------------------------------------
+
+_VALUE_PREDICATES = {"-name", "-iname", "-type", "-mindepth", "-maxdepth", "-mtime", "-mmin", "-path", "-ipath",
+                     "-regex", "-perm", "-user", "-group", "-size", "-newer", "-maxdepth"}
+_NOOP_PREDICATES = {"-print", "-print0", "-a", "-and", "-true", "-depth", "-xdev", "-mount", "-follow"}
+_WRITERS = ("-fprint", "-fprint0", "-fprintf", "-fls", "-ok", "-okdir")
+
+
+def _parse_exec(expr: list, j: int):
+    """-exec CMD ARGS {} (;|+)  ->  (op, mode, next_index) or None when unsupported."""
+    k = j + 1
+    while k < len(expr) and expr[k] not in (";", "+", "\\;"):
+        k += 1
+    if k >= len(expr):
+        return None
+    cmd = expr[j + 1:k]
+    if not cmd or cmd[-1] != "{}" or "{}" in cmd[:-1]:
+        return None
+    head, rest = cmd[0], cmd[1:-1]
+    if head == "rm" and rest and all(re.fullmatch(r"-[rRf]+", x) for x in rest):
+        return ("remove-tree" if any("r" in x or "R" in x for x in rest) else "remove"), None, k + 1
+    if head == "chmod" and len(rest) == 1 and MODE_RE.match(rest[0]):
+        return "chmod", rest[0], k + 1
+    return None
+
+
+def h_find(st: State, c: Cmd) -> Res:
+    args = c.argv[1:]
+    i = 0
+    roots = []
+    while i < len(args) and not args[i].startswith(("-", "!", "(")):
+        roots.append(args[i])
+        i += 1
+    roots = roots or ["."]
+    expr = args[i:]
+    spec: dict = {}
+    op = mode = None
+    supported, j = True, 0
+    while j < len(expr):
+        t = expr[j]
+        if t in _WRITERS:
+            return unknown(st, c, f"find {t} writes files or runs commands")
+        if t == "-delete":
+            op = "remove"
+        elif t in ("-exec", "-execdir"):
+            parsed = _parse_exec(expr, j)
+            if parsed is None:
+                return unknown(st, c, "find -exec of a command other than `rm` / `chmod MODE` on {}")
+            op, mode, j = parsed
+            continue
+        elif t in _NOOP_PREDICATES:
+            pass
+        elif t in ("-name", "-iname", "-type", "-mindepth", "-maxdepth", "-mtime") and j + 1 < len(expr):
+            val = expr[j + 1]
+            key = t[1:]
+            if key in ("mindepth", "maxdepth"):
+                if not val.isdigit():
+                    supported = False
+                else:
+                    spec[key] = int(val)
+            elif key == "mtime":
+                if re.fullmatch(r"\+\d+", val):
+                    spec["older_days"] = int(val[1:])
+                else:
+                    supported = False
+            elif key == "type" and val not in ("f", "d", "l"):
+                supported = False
+            else:
+                spec[key] = val
+            j += 2
+            continue
+        elif t in _VALUE_PREDICATES and j + 1 < len(expr):
+            supported = False
+            j += 2
+            continue
+        else:
+            supported = False       # -o, !, ( ), -prune, ...
+        j += 1
+    if op is None:
+        return Res(None, 0)         # a plain search/listing: read-only, output unknown
+    if not supported:
+        return unknown(st, c, "find combines a destructive action with predicates unpipe can't evaluate")
+    for r in roots:
+        root = st.abspath(r)
+        a = A.FindApply(op=op, root=root, mode=mode, **spec)
+        a.risk = A.HIGH if root in ("/", "~", "$HOME") else (A.MEDIUM if op != "chmod" or not root.startswith("$UNPIPE_TMP") else A.LOW)
+        if op in ("remove", "remove-tree") and root.startswith("$UNPIPE_TMP"):
+            a.risk = A.LOW
+        st.add(a)
+    return Res("", 0)
+
+
+HANDLERS = {"mkdir": h_mkdir, "rm": h_rm, "touch": h_touch, "mktemp": h_mktemp, "find": h_find}
 CONSUMES_REDIRECT: set = set()

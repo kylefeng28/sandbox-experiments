@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest import mock
 
 from unpipe import actions as A
 from unpipe.fetch import parse_oneliner
@@ -65,7 +66,8 @@ class DistroTests(unittest.TestCase):
         self.assertTrue(p.executable)
 
     def test_arch_via_id_like(self):
-        p = plan("distro_pkgs.sh", host(distro="manjaro", like="arch", pm="pacman", tools=()))
+        with mock.patch("unpipe.interp.os.path.isfile", side_effect=lambda path: path == "/etc/os-release"):
+            p = plan("distro_pkgs.sh", host(distro="manjaro", like="arch", pm="pacman", tools=()))
         self.assertEqual([a.manager for a in kinds(p, A.PackageInstall)], ["pacman"])
 
     def test_mac_uses_brew(self):
@@ -84,9 +86,16 @@ class HostileTests(unittest.TestCase):
         self.assertEqual(p.max_risk, A.HIGH)
         self.assertFalse(p.executable)
         descs = " | ".join(a.describe() for a in p.blockers())
-        for needle in ("evil.example/payload.sh", "sends data", "sed edits files", "python3", "/tmp/x"):
+        for needle in ("evil.example/payload.sh", "sends data", "python3", "/tmp/x"):
             self.assertIn(needle, descs)
         self.assertTrue(any(isinstance(a, A.Remove) and a.risk == A.HIGH for a in p.actions))
+
+    def test_sed_i_on_a_system_file_is_planned_but_refused_by_the_executor(self):
+        from unpipe.executor import ExecError, Executor, Options
+        p = analyze("sed -i 's/a/b/' /etc/passwd\n", host())
+        self.assertTrue(any(isinstance(a, A.EditFile) for a in p.actions))
+        with self.assertRaises(ExecError):
+            Executor(p, host(), Options(), log=lambda m: None).execute()
 
     def test_unparseable_script_fails_closed(self):
         p = analyze("if then fi fi (((", host())

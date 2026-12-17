@@ -190,6 +190,45 @@ class WriteFile(Action):
 
 
 @dataclass
+class EditFile(Action):
+    """`sed -i`: the edit is applied natively by unpipe's own sed engine."""
+    kind = "edit-file"
+    risk = MEDIUM
+    path: str = ""
+    script: str = ""
+    extended: bool = False
+    quiet: bool = False
+    backup_suffix: str | None = None
+
+    def describe(self):
+        return f"edit {self.path} (sed {self.script.strip()[:70]!r})"
+
+
+@dataclass
+class FindApply(Action):
+    """`find ROOT <filters> -delete | -exec rm -rf {} + | -exec chmod MODE {} +`."""
+    kind = "find-apply"
+    risk = MEDIUM
+    op: str = "remove"          # remove (files + empty dirs, like -delete) | remove-tree (rm -rf) | chmod
+    root: str = ""
+    name: str | None = None
+    iname: str | None = None
+    type: str | None = None     # f | d | l
+    mindepth: int = 0
+    maxdepth: int | None = None
+    older_days: int | None = None
+    mode: str | None = None
+
+    def describe(self):
+        f = [f"name={self.name}" if self.name else "", f"iname={self.iname}" if self.iname else "",
+             f"type={self.type}" if self.type else "", f"depth>={self.mindepth}" if self.mindepth else "",
+             f"depth<={self.maxdepth}" if self.maxdepth is not None else "",
+             f"older than {self.older_days}d" if self.older_days is not None else ""]
+        what = {"remove": "delete", "remove-tree": "delete recursively", "chmod": f"chmod {self.mode}"}[self.op]
+        return f"{what} everything under {self.root} matching [{', '.join(x for x in f if x) or 'all'}]"
+
+
+@dataclass
 class ShellRcEdit(Action):
     kind = "shell-rc-edit"
     risk = MEDIUM

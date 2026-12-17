@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from unpipe import actions as A
-from unpipe import textutil
+from unpipe.commands import textparsing as textutil
 from unpipe.executor import ExecError, Executor, Options, dearmor
 from unpipe.hostinfo import HostInfo
 from unpipe.interp import analyze

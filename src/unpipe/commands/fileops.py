@@ -70,3 +70,4 @@ def h_install(st: State, c: Cmd) -> Res:
 
 HANDLERS = {"chmod": h_chmod, "cp": h_cp_mv, "mv": h_cp_mv, "ln": h_ln, "install": h_install}
 CONSUMES_REDIRECT: set = set()
+MODE_RE = _MODE

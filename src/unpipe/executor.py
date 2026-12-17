@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import fnmatch
 import bz2
 import gzip
 import hashlib
@@ -14,12 +15,14 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from . import actions as A
+from . import sedlib
 from . import github, pkgmgr
 from .hostinfo import HostInfo
 
@@ -437,6 +440,88 @@ class Executor:
             shutil.copy2(src, dest)
         if a.mode and os.path.isfile(dest):
             os.chmod(dest, apply_mode(os.stat(dest).st_mode, a.mode))
+
+    def do_edit_file(self, a):
+        """sed -i, applied by unpipe's own engine. Atomic replace, mode preserved, optional backup."""
+        p = self.safe_path(a.path)
+        if not os.path.isfile(p) or os.path.islink(p):
+            raise ExecError(f"sed -i: {p} is not a regular file")
+        with open(p, encoding="utf-8", errors="surrogateescape", newline="") as f:
+            text = f.read()
+        try:
+            new = sedlib.apply(a.script, text, extended=a.extended, quiet=a.quiet)
+        except sedlib.SedError as e:
+            raise ExecError(f"sed edit of {p} failed: {e}") from None
+        if a.backup_suffix:
+            shutil.copy2(p, p + a.backup_suffix)
+        mode = os.stat(p).st_mode
+        part = f"{p}.unpipe-{os.getpid()}"
+        try:
+            with open(part, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                f.write(new)
+            os.chmod(part, mode & 0o7777)
+            os.replace(part, p)
+        finally:
+            if os.path.lexists(part):
+                os.unlink(part)
+        self.log(f"      {'changed' if new != text else 'no change'}")
+
+    def _find_matches(self, root: str, a) -> list:
+        def keep(path: str, depth: int) -> bool:
+            if depth < a.mindepth or (a.maxdepth is not None and depth > a.maxdepth):
+                return False
+            st_ = os.lstat(path)
+            kind = "l" if stat.S_ISLNK(st_.st_mode) else "d" if stat.S_ISDIR(st_.st_mode) else "f" if stat.S_ISREG(st_.st_mode) else "?"
+            if a.type and kind != a.type:
+                return False
+            base = os.path.basename(path.rstrip("/")) or path
+            if a.name and not fnmatch.fnmatchcase(base, a.name):
+                return False
+            if a.iname and not fnmatch.fnmatchcase(base.lower(), a.iname.lower()):
+                return False
+            if a.older_days is not None and (time.time() - st_.st_mtime) <= a.older_days * 86400:
+                return False
+            return True
+
+        if not os.path.lexists(root):
+            return []
+        found = [root] if keep(root, 0) else []
+        if os.path.islink(root) or not os.path.isdir(root):
+            return found
+        for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+            depth = dirpath[len(root):].count(os.sep) + (1 if dirpath != root else 0) if dirpath != root else 0
+            if a.maxdepth is not None and depth >= a.maxdepth:
+                dirnames[:] = []
+            for n in dirnames + filenames:
+                full = os.path.join(dirpath, n)
+                if keep(full, depth + 1):
+                    found.append(full)
+        return found
+
+    def do_find_apply(self, a):
+        root = self.safe_path(a.root)
+        matches = self._find_matches(root, a)
+        for m in matches:                                   # validate everything before touching anything
+            self.safe_path(m, allow_root=False)
+        self.log(f"      {len(matches)} match(es)")
+        if a.op == "chmod":
+            for m in matches:
+                if not os.path.islink(m):
+                    os.chmod(m, apply_mode(os.stat(m).st_mode, a.mode, os.path.isdir(m)))
+            return
+        for m in sorted(matches, key=lambda x: x.count(os.sep), reverse=True):   # children before parents
+            if not os.path.lexists(m):
+                continue
+            if os.path.islink(m) or os.path.isfile(m):
+                os.unlink(m)
+            elif os.path.isdir(m):
+                if a.op == "remove-tree":
+                    shutil.rmtree(m)
+                else:
+                    try:
+                        os.rmdir(m)                         # find -delete only removes empty directories
+                    except OSError:
+                        pass
 
     def do_chmod(self, a):
         p = self.safe_path(a.path)

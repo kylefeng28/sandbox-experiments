@@ -11,7 +11,6 @@ import re
 
 from . import actions as A
 from . import commands as C
-from . import textutil
 from .hostinfo import HostInfo
 from .shparse import (AndOr, Arith, ArrayLit, Case, CmdSub, Simple, FuncDef, Group, If, Lexer, Lit, Loop,
                       ParseError, Pipeline, Seq, Unk, Var, parse, render_word)
@@ -40,10 +39,10 @@ class Continue(Exception):
 
 # Read-only utilities whose output we can't know but which cannot change the system.
 SAFE_UNRESOLVED = {"date", "hostname", "nproc", "locale", "lsb_release", "sw_vers", "sysctl",
-                   "readlink", "realpath", "cut", "sort", "uniq", "wc", "tail",
-                   "head", "ls", "stat", "df", "du", "file", "ps", "tty", "od", "xxd", "jq",
+                   "readlink", "realpath", "sort", "uniq", "wc",
+                   "ls", "stat", "df", "du", "file", "ps", "tty", "od", "xxd", "jq",
                    "printenv", "expr", "seq", "free", "lscpu", "groups", "getent", "uptime", "logname",
-                   "sed", "awk", "tr", "dirname", "basename", "id", "uname", "arch", "whoami", "compgen"}
+                   "dirname", "basename", "id", "uname", "arch", "whoami", "compgen"}
 NOOP = {"set", "shopt", "umask", "ulimit", "wait", "hash", "clear", "stty", "tput", "sleep", "alias",
         "unalias", "sync", "disown", "bind", "complete"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ash", "ksh", "fish"}
@@ -97,9 +96,7 @@ class Interp:
             "read": self.b_read, "getopts": self.b_read, "trap": self.b_trap,
             "command": self.b_lookup, "type": self.b_lookup, "which": self.b_lookup,
             "uname": self.b_uname, "id": self.b_id, "whoami": self.b_id, "arch": self.b_uname,
-            "dirname": self.b_pathfn, "basename": self.b_pathfn, "tr": self.b_tr, "head": self.b_head,
-            "tail": self.b_tail, "cut": self.b_cut,
-            "sed": self.b_sed, "awk": self.b_awk, "grep": self.b_grep, "egrep": self.b_grep, "fgrep": self.b_grep,
+            "dirname": self.b_pathfn, "basename": self.b_pathfn,
             "ldd": self.b_ldd, "getconf": self.b_getconf, "source": self.b_source, ".": self.b_source,
             "eval": self.b_eval, "xargs": self.b_unknown,
         }
@@ -750,44 +747,6 @@ class Interp:
         fn = posixpath.dirname if c.argv[0] == "dirname" else posixpath.basename
         return Res((fn(a[0]) or ".") + "\n", 0)
 
-    def _filter(self, c, fn):
-        t = c.stdin_text
-        out = fn(t, c.argv[1:]) if t is not None else None
-        return Res(out, 0 if out is not None else None)
-
-    def b_tr(self, c): return self._filter(c, textutil.tr)
-
-    def b_head(self, c): return self._filter(c, textutil.head)
-    def b_tail(self, c): return self._filter(c, textutil.tail)
-    def b_cut(self, c): return self._filter(c, textutil.cut)
-
-    def b_sed(self, c):
-        if any(a.startswith("-i") or a == "--in-place" for a in c.argv[1:]):
-            return C.unknown(self.st, c, "sed edits files in place")
-        a = [x for x in c.argv[1:] if not x.startswith("-")]
-        m = re.fullmatch(r"s(.)(.*?)\1(.*?)\1(g?)", a[0]) if len(a) == 1 else None
-        if c.stdin_text is None or not m:
-            return Res(None, 0)
-        try:
-            return Res(re.sub(m[2], m[3], c.stdin_text, count=0 if m[4] else 1), 0)
-        except re.error:
-            return Res(None, 0)
-
-    def b_grep(self, c):
-        from .state import parse_args
-        flags, pos = parse_args(c.argv[1:], {"-e", "-m", "-A", "-B", "-C"})
-        text = c.stdin_text
-        if text is None or len(pos) != 1 or any(f in ("-r", "-R", "-f", "--file") for f, _ in flags):
-            return Res(None, None)
-        fl = {f for f, _ in flags}
-        pat = re.escape(pos[0]) if ("-F" in fl or c.argv[0] == "fgrep") else pos[0]
-        try:
-            rx = re.compile(pat, re.I if "-i" in fl else 0)
-        except re.error:
-            return Res(None, None)
-        lines = [l for l in text.splitlines() if bool(rx.search(l)) != ("-v" in fl)]
-        return Res("" if "-q" in fl else "".join(l + "\n" for l in lines), 0 if lines else 1)
-
     def b_ldd(self, c):
         h = self.host
         if c.argv[1:] != ["--version"] or h.libc is None:
@@ -800,12 +759,6 @@ class Interp:
         if c.argv[1:] == ["LONG_BIT"]:
             return Res("64\n" if self.host.machine in ("x86_64", "aarch64", "arm64", "amd64") else None, 0)
         return Res(None, None)
-
-    def b_awk(self, c):
-        prog = " ".join(c.argv[1:])
-        if "system(" in prog or re.search(r'(?<!\|)\|(?!\|)\s*(getline|")', prog) or "-i inplace" in prog:
-            return C.unknown(self.st, c, "awk program can run commands")
-        return Res(None, 0)
 
     def b_safe(self, c): return Res(None, None)  # read-only utility, output unknown
     def b_unknown(self, c): return C.unknown(self.st, c, "command not understood")
