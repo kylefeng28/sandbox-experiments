@@ -114,13 +114,13 @@ GitHub's published digest verified when available; package manager must match th
   (version looked up at run time, `od`/ELF probes, `jq` over a manifest) and so are *plan-only*. That is the
   intended failure mode: you see what it would do and what it can't vouch for.
 * Not yet: resolving "latest version" lookups at run time, `cosign`/`minisign` verification, following nested
-  scripts (`--follow`), `sha256sum`-and-compare flows, associative arrays. Indexed arrays (`a=(…)`, `a+=(…)`, `"${a[@]}"`,
+  scripts (`--follow`), associative arrays. Indexed arrays (`a=(…)`, `a+=(…)`, `"${a[@]}"`,
   `${#a[@]}`, `${a[N]}`) are supported.
 
 ## Development
 
 ```sh
-PYTHONPATH=src python3 -m unittest discover -s tests -t .
+uv run python -m unittest discover -s tests -t .
 ```
 
 
@@ -156,7 +156,7 @@ The interpreter consumes one AST (defined in `shparse.py`); *backends* in `parsi
 | shellcheck | **not a backend**: it emits diagnostics, not a syntax tree | used as an independent syntax check (SC1xxx errors) |
 
 `--parser bashlex` selects a backend; bashlex is an optional extra, so run it as `uv run --extra bashlex unpipe --parser bashlex …`
-(or `uv sync --extra bashlex` once). Without it installed, unpipe says so and exits 2. `--cross-check` parses the script with every other available parser and asks shellcheck
+(or `uv sync --extra bashlex` once). Without it installed, unpipe says so and exits 2. `--cross-check` (**on by default**; `--no-cross-check` to skip, `-v` to see its notes) parses the script with every other available parser and asks shellcheck
 whether it is syntactically valid; any structural disagreement, or a validity disagreement with shellcheck, adds an `Unknown`
 blocker, because "we parsed it differently from bash" is the failure that matters for a tool like this. A second parser that merely
 can't handle the script is only a note on stderr. Shellcheck agrees with the built-in parser's accept/reject verdict on all 9 samples.
@@ -164,3 +164,31 @@ can't handle the script is only a note on stderr. Shellcheck agrees with the bui
 Adding a backend: implement `parse(src) -> shparse.Seq`, register it in `parsing.FACTORIES`, and the interpreter (including nested
 `$(...)` bodies), `--parser` and `--cross-check` pick it up. `tests/test_parsing.py` compares the skeletons of every parser on shared
 snippets; its bashlex and shellcheck tests are skipped when those aren't installed.
+
+## Verification steps
+
+Checksum and signature checks are first-class plan steps, shown with *where each ingredient comes from*:
+
+```
+ 7. [low]     verify sha256 of $HOME/tool
+      expected sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08      <- exact digest when statically known
+      file comes from: https://dl.example/rel/tool
+ 9. [low]     verify sha256 of $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧
+      expected sha256: ⟦checksum⟧  (runtime value)
+      expected value comes from: $checksum, derived from the response of https://downloads.claude.ai/.../⟦version⟧/manifest.json
+10. [medium]  import PGP key $UNPIPE_TMP/tmp1/aws-cli.key into $UNPIPE_TMP/tmp1/gpghome
+      key comes from: literal in the script
+      key fingerprint: FB5DB77FD5C118B80511ADA8A6310ACC4672475C
+11. [low]     verify PGP signature … of …
+      signature comes from: https://…/awscli.zip.sig     signed file comes from: https://…/awscli.zip
+      trusted key fingerprint: FB5DB77F…
+```
+
+* Recognised forms: `sha256sum -c FILE`, `echo "$sum  $file" | sha256sum -c -`, and the comparison idiom
+  `[ "$(sha256sum f | cut -d' ' -f1)" = "$expected" ]` (also `shasum -a 256`, also inside functions / `if`).
+  Like `gpg --verify` it is *assumed to pass* when planning; the executor aborts the run if it doesn't.
+* If the expected digest is a runtime value (from a downloaded manifest, a `jq`/regex extraction, ...) the plan names the variable
+  and the URL it was derived from; such a step is conditional, so the plan is a blocker rather than a silent "trust me".
+* A key embedded in the script has its fingerprint computed at plan time (needs `gpg` on the machine; nothing is imported).
+  At run time the executor logs the key fingerprint, the signer (`good signature from …`, `signed by key …`), and for checksums
+  both the expected and the actual digest, and it refuses a signature made by a different key than the one the plan showed.

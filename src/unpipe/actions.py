@@ -63,11 +63,27 @@ class Download(Action):
 class VerifyChecksum(Action):
     kind = "verify-checksum"
     path: str = ""
-    expected: str | None = None
+    expected: str | None = None          # the exact sha256 (hex) when known, or a ⟦marker⟧ when it is a runtime value
     checksum_file: str | None = None
+    expected_from: str | None = None     # where an unresolved expected value comes from (variable / URL / manifest)
+    path_from: str | None = None         # where the file being checked came from (URL)
 
     def describe(self):
-        return f"verify sha256 of {self.path} against {self.expected or self.checksum_file}"
+        if self.expected:
+            head = f"verify sha256 of {self.path}"
+        elif self.checksum_file == "<stdin>":
+            head = f"verify sha256 of files in {self.path} against checksums read from stdin"
+        else:
+            head = f"verify sha256 of files listed in {self.checksum_file}"
+        lines = [head]
+        if self.expected:
+            lines.append(f"expected sha256: {self.expected}" if "\u27e6" not in self.expected
+                         else f"expected sha256: {self.expected}  (runtime value)")
+        if self.expected_from:
+            lines.append(f"expected value comes from: {self.expected_from}")
+        if self.path_from:
+            lines.append(f"{'file' if self.expected else 'checksum file'} comes from: {self.path_from}")
+        return "\n      ".join(lines)
 
 
 @dataclass
@@ -138,10 +154,17 @@ class GpgImport(Action):
     path: str = ""
     homedir: str | None = None
     keyring: str | None = None
+    key_from: str | None = None
+    fingerprints: list = field(default_factory=list)    # known statically when the key is a literal in the script
 
     def describe(self):
         where = self.keyring or self.homedir or "default keyring"
-        return f"import PGP key {self.path} into {where}"
+        lines = [f"import PGP key {self.path} into {where}"]
+        if self.key_from:
+            lines.append(f"key comes from: {self.key_from}")
+        if self.fingerprints:
+            lines.append("key fingerprint: " + ", ".join(self.fingerprints))
+        return "\n      ".join(lines)
 
 
 @dataclass
@@ -152,9 +175,19 @@ class GpgVerify(Action):
     path: str = ""
     homedir: str | None = None
     keyring: str | None = None
+    sig_from: str | None = None
+    data_from: str | None = None
+    key_from: str | None = None
+    fingerprints: list = field(default_factory=list)    # fingerprints of the key it will be checked against, if known
 
     def describe(self):
-        return f"verify PGP signature {self.sig} of {self.path}"
+        lines = [f"verify PGP signature {self.sig} of {self.path}"]
+        for label, src in (("signature", self.sig_from), ("signed file", self.data_from), ("trusted key", self.key_from)):
+            if src:
+                lines.append(f"{label} comes from: {src}")
+        if self.fingerprints:
+            lines.append("trusted key fingerprint: " + ", ".join(self.fingerprints))
+        return "\n      ".join(lines)
 
 
 @dataclass

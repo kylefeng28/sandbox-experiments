@@ -35,6 +35,7 @@ def _emit_download(st: State, c: Cmd, url: str, dest: str | None, insecure: bool
             return Res("", 0, Stream(path, url))
         if c.capture:
             st.add(A.Download(url=url, dest="<captured>", insecure=insecure, conditional=True))
+            st.last_capture_url = url
             st.warn(f"script uses the live response of {url} as a value; plan cannot be resolved statically")
             return Res(None, None)
         dest = "/dev/null"

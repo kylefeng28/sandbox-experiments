@@ -16,6 +16,8 @@ Historical notes from the original implementation. See `README.md` for current f
 7. Assignment keeps partly-known values (fixes `$PWD/⟦binary_path⟧`); path-risk uses the known directory prefix.
 8. CLI redesigned: `--plan` / `--run` flags (no subcommands); no flag = plan then prompt on `/dev/tty`; piped scripts read
    from stdin; leading `--` (from `uv run unpipe -- …`) is accepted.
+10. Verification provenance: checksum/gpg steps show exact digests, key fingerprints and the URL/variable/manifest each value
+    comes from; executor logs digests, fingerprints and signers and enforces the planned key. `--cross-check` is now the default.
 9. `parsing/` package: `Backend` interface, `builtin`, optional `bashlex` adapter (words re-lexed with our lexer),
    shellcheck as linter, `--parser`, `--cross-check` (disagreement → `Unknown` blocker).
 

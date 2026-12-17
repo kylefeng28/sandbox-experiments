@@ -28,8 +28,10 @@ def _build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--run", action="store_true", help="show the plan, then perform it natively (asks first unless -y)")
     ap.add_argument("--parser", default="builtin", choices=list(parsing.FACTORIES),
                     help="shell parser backend (default: builtin; bashlex needs `pip install bashlex`)")
-    ap.add_argument("--cross-check", action="store_true",
-                    help="also parse with the other available parsers and shellcheck; a disagreement blocks execution")
+    ap.add_argument("--cross-check", action=argparse.BooleanOptionalAction, default=True,
+                    help="(default on) also parse with the other available parsers and shellcheck; a disagreement blocks "
+                         "execution. Use --no-cross-check to skip")
+    ap.add_argument("-v", "--verbose", action="store_true", help="show parser cross-check notes")
     ap.add_argument("--json", action="store_true", help="print the plan as JSON (implies --plan)")
     ap.add_argument("--arg", action="append", default=[], help="extra argument passed to the script (repeatable)")
     ap.add_argument("--os", dest="os_", help="analyze for another OS (linux|darwin)")
@@ -93,8 +95,9 @@ def main(argv: list | None = None) -> int:
         return 2
     if ns.cross_check:
         rep = crosscheck.cross_check(src.text, primary=ns.parser)
-        for n in rep.notes:
-            print(f"unpipe: cross-check: {n}", file=sys.stderr)
+        if ns.verbose:
+            for n in rep.notes:
+                print(f"unpipe: cross-check: {n}", file=sys.stderr)
         for d in rep.disagreements:
             plan.warnings.append(f"parser cross-check: {d}")
             plan.actions.append(A.Unknown(command="<script>", reason=f"parsers disagree: {d}"))

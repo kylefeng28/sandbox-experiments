@@ -234,6 +234,20 @@ class Interp:
             out.append((v, split))
         return out
 
+    def _origin_of(self, word) -> str | None:
+        """Best description of where an unresolved assigned value comes from."""
+        st = self.st
+        for p in word:
+            if isinstance(p, CmdSub):
+                if st.last_capture_url:
+                    return f"the response of {st.last_capture_url}"
+                for name in re.findall(r"\$\{?([A-Za-z_]\w*)", p.script):
+                    if name in st.origins:
+                        return st.origins[name]
+            elif isinstance(p, Var) and p.name in st.origins:
+                return st.origins[p.name]
+        return None
+
     def expand_str(self, word) -> str:
         """Expand without word splitting. Returns None only via var() internals; callers use st.dirty."""
         return "".join(t for t, _ in self._pieces(word))
@@ -527,13 +541,18 @@ class Interp:
                 if len(w) == 1 and isinstance(w[0], ArrayLit):
                     self._assign_array(name, w[0])
                     continue
+                st.last_capture_url = None
                 val = self.expand_str(w)
+                origin = self._origin_of(w)
+                if origin and UNRES in val:
+                    st.origins[name.rstrip("+")] = origin
                 if name.endswith("+"):               # name+=value
                     name, cur = name[:-1], st.env.get(name[:-1], "")
                     val = None if cur is None else cur + val      # markers in either side keep it tainted
                     st.env[name] = val
                     continue
-                if st.dirty and val.startswith(UNRES) and val.endswith("\u27e7") and val.count(UNRES) == 1:
+                if (st.dirty and val.startswith(UNRES) and val.endswith("\u27e7") and val.count(UNRES) == 1
+                        and not val.startswith(UNRES + "sha256:")):
                     val = f"{UNRES}{name}\u27e7"       # wholly unknown: label it by variable name
                 st.env[name] = val      # a partly unknown value keeps its known text; ⟦…⟧ marks the rest
                 rc = self.cap_rc
@@ -692,7 +711,7 @@ class Interp:
         for a in c.argv[1:]:
             name, eq, val = a.partition("=")
             if eq and re.fullmatch(r"[A-Za-z_]\w*", name):
-                self.st.env[name] = None if self.st.dirty else val
+                self.st.env[name] = val      # markers inside val already carry any unresolved parts
         return Res("", 0)
 
     def b_unset(self, c):
@@ -824,6 +843,9 @@ class Interp:
         dbl = c.argv[0] == "[["
         if c.argv[0] in ("[", "[[") and args and args[-1] == ("]" if c.argv[0] == "[" else "]]"):
             args = args[:-1]
+        verdict = self._hash_compare(args)
+        if verdict is not None:
+            return verdict
         if self.st.dirty:
             return Res(None, None)
         try:
@@ -831,6 +853,28 @@ class Interp:
         except (IndexError, ValueError):
             val = None
         return Res("", None if val is None else (0 if val else 1))
+
+    _HASH_REF = re.compile(UNRES + r"sha256:(\d+)\u27e7")
+
+    def _hash_compare(self, args: list) -> Res | None:
+        """`[ "$(sha256sum f | cut -d' ' -f1)" = "$expected" ]` is a checksum verification: record it as one.
+        Like gpg --verify it is assumed to pass; the executor aborts the run if the real digest differs."""
+        st = self.st
+        if len(args) != 3 or args[1] not in ("=", "==", "!="):
+            return None
+        for i in (0, 2):
+            m = self._HASH_REF.fullmatch(args[i])
+            if m:
+                expected = args[2 - i]
+                break
+        else:
+            return None
+        if self._HASH_REF.search(expected):
+            return None                         # hash compared with another computed hash: not a trust check
+        path = st.hash_refs[int(m.group(1))]
+        st.dirty = UNRES in expected            # an unknown expected value makes the step conditional
+        st.verify_checksum(path, expected)
+        return Res("", 0 if args[1] in ("=", "==") else 1)
 
     def _test(self, a: list, dbl: bool):
         pos = 0

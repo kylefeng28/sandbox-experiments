@@ -39,7 +39,9 @@ def render(plan: A.Plan, color: bool | None = None, blockers: list | None = None
             rows.append([key, a, 1])
     for i, (key, a, n) in enumerate(rows, 1):
         tags = ("  [needs sudo]" if a.privileged else "") + ("  [conditional]" if a.conditional else "") + (f"  (x{n})" if n > 1 else "")
-        out.append(f"  {i:>2}. {_c(f'[{a.risk}]', _COL[a.risk], color):<{9 + (9 if color else 0)}} {a.describe()}{tags}")
+        first, *detail = a.describe().split("\n")        # multi-line steps (verification) keep their tags on line 1
+        out.append(f"  {i:>2}. {_c(f'[{a.risk}]', _COL[a.risk], color):<{9 + (9 if color else 0)}} {first}{tags}")
+        out += [f"      {d.strip()}" if not d.startswith("      ") else d for d in detail]
     if plan.warnings:
         out += ["", "Warnings:"] + [f"  ! {w}" for w in plan.warnings]
     if blockers:

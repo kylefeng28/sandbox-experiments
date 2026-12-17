@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import posixpath
+import re
 from dataclasses import dataclass, field
 
-from .actions import Action, Plan
+from .actions import Action, Plan, VerifyChecksum
 from .hostinfo import HostInfo
 
 # Values only known at execution time stay symbolic in the plan.
@@ -59,12 +60,58 @@ class State:
     exit_trap: object | None = None
     last_rc: int | None = 0
     produced: set = field(default_factory=set)
+    sources: dict = field(default_factory=dict)      # file path -> where its content came from (URL / "script literal")
+    contents: dict = field(default_factory=dict)     # file path -> text the script wrote there (literals only)
+    origins: dict = field(default_factory=dict)      # variable name -> where its unresolved value comes from
+    hash_refs: list = field(default_factory=list)    # paths whose sha256 appears symbolically as ⟦sha256:N⟧
+    last_capture_url: str | None = None              # URL of the last response a $(...) capture would consume
 
     def add(self, action: Action) -> Action:
         action.conditional = action.conditional or self.cond > 0 or self.dirty
         action.privileged = action.privileged or self.priv
         self.plan.actions.append(action)
+        self._track_sources(action)
         return action
+
+    def _track_sources(self, a: Action):
+        k = a.kind
+        if k == "download" and a.dest != "<captured>":
+            self.sources[a.dest] = a.url
+        elif k == "write-file":
+            self.sources[a.path] = "literal in the script"
+            if not a.append:
+                self.contents[a.path] = a.content
+        elif k == "file-op" and a.op in ("copy", "move", "install") and not a.dest.endswith("/"):
+            if a.src in self.sources:
+                self.sources[a.dest] = self.sources[a.src]
+            if a.src in self.contents:
+                self.contents[a.dest] = self.contents[a.src]
+        elif k in ("dearmor-key", "decompress") and a.src in self.sources:
+            self.sources[a.dest] = self.sources[a.src]
+
+    def hash_ref(self, path: str) -> str:
+        """Symbolic stand-in for sha256(path): a marker that survives cut/awk/word-splitting."""
+        if path not in self.hash_refs:      # same file -> same marker, so if/else branches that hash it still merge
+            self.hash_refs.append(path)
+        return f"{UNRES}sha256:{self.hash_refs.index(path)}\u27e7"
+
+    def verify_checksum(self, path: str, expected: str) -> Action:
+        """Record `sha256(path) == expected`, with provenance for whichever side we can trace."""
+        if UNRES not in expected and not re.fullmatch(r"[0-9a-fA-F]{64}", expected):
+            self.warn(f"checksum for {path} is not a sha256 hex digest: {expected!r}")
+        return self.add(VerifyChecksum(path=path, expected=expected, expected_from=self.expected_source(expected),
+                                       path_from=self.sources.get(path)))
+
+    def expected_source(self, expected: str | None) -> str | None:
+        """Where does an unresolved expected-hash value come from? (variable name and its origin)"""
+        if not expected or UNRES not in expected:
+            return None
+        parts = []
+        for m in re.finditer(UNRES + r"([^\u27e6\u27e7]*)\u27e7", expected):
+            name = m.group(1)
+            origin = self.origins.get(name)
+            parts.append(f"${name}" + (f", derived from {origin}" if origin else " (origin not determined)"))
+        return "; ".join(parts) or None
 
     def warn(self, msg: str):
         if msg not in self.plan.warnings:

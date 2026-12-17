@@ -42,7 +42,7 @@ script text ──parsing/──▶ AST (shparse nodes) ──interp.py──▶
 - `actions.py` — the IR. Every action has a `risk` (low/medium/high), `executable`, and `conditional`.
 - `executor.py` — performs actions natively (no shell). `state.py` — `State`, `Cmd`, `Res`, `Stream`, `parse_args`.
 - `sedlib.py`, `awklib.py`, `commands/textparsing.py` — pure sed/awk/head/tail/cut/tr engines on *known text*.
-- `cli.py` — flags `--plan`, `--run`, `--parser`, `--cross-check`; no flag = plan then prompt via `/dev/tty`.
+- `cli.py` — flags `--plan`, `--run`, `--parser`, `--[no-]cross-check` (default on); no flag = plan then prompt via `/dev/tty`.
 
 ## Invariants — do not break these
 
@@ -61,6 +61,11 @@ script text ──parsing/──▶ AST (shparse nodes) ──interp.py──▶
    a partly unknown path is judged by its known directory prefix.
 6. A new parser backend must produce the existing `shparse` AST and must raise `ParseError` (not guess) on anything it
    can't map faithfully.
+
+7. **Verification steps carry provenance.** `VerifyChecksum` / `GpgImport` / `GpgVerify` record where the expected digest,
+   file, signature and key came from (`State.sources`, `State.origins`; symbolic `⟦sha256:N⟧` markers stand for "the digest of
+   file N" so the `[ "$actual" = "$expected" ]` idiom can be recognised). Keep that when touching hashing or gpg code, and
+   log exact digests / fingerprints at execution time.
 
 ## Conventions
 

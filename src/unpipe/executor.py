@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from . import actions as A
+from . import gpgkeys
 from . import sedlib
 from . import github, pkgmgr
 from .hostinfo import HostInfo
@@ -288,15 +289,38 @@ class Executor:
         r = subprocess.run([exe, *pre, *args], capture_output=True, text=True)
         for line in (r.stderr or "").splitlines()[:6]:
             self.log("      gpg: " + line)
+        self._gpg_status = r.stdout or ""
         return r.returncode
 
     def do_gpg_import(self, a):
-        if self._gpg(a, "--import", self.resolve(a.path)) != 0:
+        key = self.resolve(a.path)
+        if a.key_from:
+            self.log(f"      key from: {a.key_from}")
+        fprs = gpgkeys.fingerprints_of_file(key)
+        for f in fprs:
+            self.log(f"      key fingerprint: {f}")
+        if a.fingerprints and fprs and not set(a.fingerprints) & set(fprs):
+            raise ExecError(f"key {a.path} does not have the fingerprint the plan showed ({', '.join(a.fingerprints)})")
+        if self._gpg(a, "--import", key) != 0:
             raise ExecError(f"gpg could not import {a.path}")
 
     def do_gpg_verify(self, a):
-        if self._gpg(a, "--verify", self.resolve(a.sig), self.resolve(a.path)) != 0:
+        self.log(f"      verifying {a.path} with signature {a.sig}")
+        ok = self._gpg(a, "--status-fd=1", "--verify", self.resolve(a.sig), self.resolve(a.path)) == 0
+        status = [l.split() for l in self._gpg_status.splitlines() if l.startswith("[GNUPG:]")]
+        signer = None
+        for f in status:
+            if len(f) > 2 and f[1] == "GOODSIG":
+                self.log(f"      good signature from {' '.join(f[3:])} (key id {f[2]})")
+            elif len(f) > 2 and f[1] == "VALIDSIG":
+                signer = f[11] if len(f) > 11 else f[2]
+                self.log(f"      signed by key {signer} (signing key {f[2]})")
+            elif len(f) > 1 and f[1] in ("BADSIG", "ERRSIG", "NO_PUBKEY", "EXPSIG", "EXPKEYSIG", "REVKEYSIG"):
+                self.log(f"      gpg status: {' '.join(f[1:4])}")
+        if not ok:
             raise ExecError(f"PGP signature verification FAILED for {a.path}; nothing further was run")
+        if a.fingerprints and signer and signer not in a.fingerprints:
+            raise ExecError(f"signature was made by {signer}, not by the key the plan showed ({', '.join(a.fingerprints)})")
         self.log("      signature OK")
 
     def do_package_install(self, a):
@@ -345,18 +369,29 @@ class Executor:
     def do_verify_checksum(self, a):
         if a.expected:
             got = sha256_file(self.resolve(a.path))
+            self.log(f"      expected sha256 {a.expected.lower()}")
+            self.log(f"      actual   sha256 {got}")
+            if a.expected_from:
+                self.log(f"      expected value from: {a.expected_from}")
             if got != a.expected.lower():
-                raise ExecError(f"checksum mismatch for {a.path}")
+                raise ExecError(f"checksum mismatch for {a.path}: expected {a.expected.lower()}, got {got}")
+            self.log("      checksum OK")
             return
         base = self.resolve(a.path)
+        if a.path_from:
+            self.log(f"      checksum file from: {a.path_from}")
         with open(self.resolve(a.checksum_file), encoding="utf-8") as f:
             for line in f:
                 m = re.match(r"^([0-9a-fA-F]{64})\s+\*?(.+)$", line.strip())
                 if not m:
                     continue
                 target = os.path.join(base, m.group(2))
-                if sha256_file(target) != m.group(1).lower():
-                    raise ExecError(f"checksum mismatch for {target}")
+                got = sha256_file(target)
+                self.log(f"      {m.group(2)}: expected {m.group(1).lower()}")
+                self.log(f"      {' ' * len(m.group(2))}  actual   {got}")
+                if got != m.group(1).lower():
+                    raise ExecError(f"checksum mismatch for {target}: expected {m.group(1).lower()}, got {got}")
+                self.log("      checksum OK")
 
     def do_extract(self, a):
         archive, dest = self.safe_path(a.archive), self.safe_path(a.dest)
