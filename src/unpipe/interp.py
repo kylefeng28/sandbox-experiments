@@ -221,7 +221,7 @@ class Interp:
                 fallback = f"{UNRES}{p.name}\u27e7"
             elif isinstance(p, CmdSub):
                 v, split = self.capture(p.script), not p.quoted
-                fallback = f"{UNRES}$({' '.join(p.script.split())[:40]})\u27e7"
+                fallback = f"{UNRES}$({'\u2423'.join(p.script.split())[:40]})\u27e7"   # no whitespace: must survive word splitting
             elif isinstance(p, ArrayLit):
                 v, split, fallback = None, False, f"{UNRES}(array)\u27e7"
             else:
@@ -529,10 +529,12 @@ class Interp:
                 val = self.expand_str(w)
                 if name.endswith("+"):               # name+=value
                     name, cur = name[:-1], st.env.get(name[:-1], "")
-                    val = None if (st.dirty or cur is None) else cur + val
+                    val = None if cur is None else cur + val      # markers in either side keep it tainted
                     st.env[name] = val
                     continue
-                st.env[name] = None if st.dirty else val
+                if st.dirty and val.startswith(UNRES) and val.endswith("\u27e7") and val.count(UNRES) == 1:
+                    val = f"{UNRES}{name}\u27e7"       # wholly unknown: label it by variable name
+                st.env[name] = val      # a partly unknown value keeps its known text; ⟦…⟧ marks the rest
                 rc = self.cap_rc
             return Res("", rc)
         decl = word_lit_first(node.words)

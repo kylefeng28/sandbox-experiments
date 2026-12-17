@@ -24,9 +24,11 @@ def path_risk(path: str) -> str:
         return A.HIGH
     if UNRES in path:
         known = path.split(UNRES, 1)[0]
-        if not known.endswith("/"):
-            return A.HIGH                   # the unknown part may extend a directory name
-        path = known.rstrip("/")
+        if "/" not in known:
+            return A.HIGH                   # even the top directory is unknown
+        path = known[: known.rfind("/")]    # the known directory; the unknown part is (inside) a name below it
+        if not path:
+            return A.HIGH
     if ".." in path.split("/"):
         return A.HIGH                       # could climb out of the prefix
     if _under(path, _LOW_ROOTS):

@@ -71,7 +71,7 @@ class State:
             self.plan.warnings.append(msg)
 
     def abspath(self, p: str) -> str:
-        if not p or p.startswith(("/", "~", "$")):
+        if not p or p.startswith(("/", "~", "$", UNRES)):
             return posixpath.normpath(p) if p.startswith("/") else p
         return posixpath.normpath(posixpath.join(self.cwd, p))
 

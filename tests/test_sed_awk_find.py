@@ -274,7 +274,7 @@ class RedirectRiskTests(unittest.TestCase):
     def test_unknown_output_risk_follows_path(self):
         cases = {"/tmp/o": A.LOW, '"$UNPIPE_TMP/o"': A.LOW, '"$HOME/o"': A.MEDIUM, "/etc/o": A.HIGH,
                  '"$HOME/.local/share/$(hostname)/o"': A.MEDIUM, '"$(hostname)/o"': A.HIGH,
-                 '"$HOME/$(hostname)"': A.MEDIUM, '"/tmp$(hostname)"': A.HIGH, '"$HOME/../etc/o"': A.HIGH}
+                 '"$HOME/$(hostname)"': A.MEDIUM, '"/tmp$(hostname)"': A.HIGH, '"$HOME/.claude/dl/claude-$(hostname)-x"': A.MEDIUM, '"$(hostname)"': A.HIGH, '"$HOME/../etc/o"': A.HIGH}
         for target, want in cases.items():
             p = analyze(f"ls -l > {target}\n", HOST)
             (u,) = kinds(p, A.Unknown)
@@ -289,3 +289,10 @@ class RedirectRiskTests(unittest.TestCase):
         p = analyze('curl -fsSL https://x.example/a.zst | zstd -dc | head -c "$(hostname)" > /tmp/out\n', HOST)
         (u,) = kinds(p, A.Unknown)
         self.assertEqual(u.risk, A.LOW)
+
+    def test_partly_unknown_variable_keeps_its_known_prefix(self):
+        p = analyze('d="$HOME/.claude/downloads"\nbp="$d/claude-$(hostname)-linux"\nls > "$bp"\n', HOST)
+        (u,) = kinds(p, A.Unknown)
+        self.assertIn("$HOME/.claude/downloads/claude-", u.reason)
+        self.assertNotIn("$PWD", u.reason)
+        self.assertEqual(u.risk, A.MEDIUM)
