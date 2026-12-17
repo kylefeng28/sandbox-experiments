@@ -1,7 +1,7 @@
 # unpipe
 
 `curl … | bash` runs whatever the server sends you, with your privileges, before you can look at it.
-`unpipe` fetches the script but **never executes it**. It parses the shell, answers the questions
+`unpipe` fetches the script but **never executes it** (unless you explicitly choose the shell fallback below). It parses the shell, answers the questions
 installers ask about your machine (OS, arch, distro, libc, which tools exist), and reduces the script to
 the thing it actually does: a short, reviewable list of actions. Optionally it then performs
 those actions itself, natively, with guardrails.
