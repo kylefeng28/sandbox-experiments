@@ -53,6 +53,37 @@ Execution:
 Anything unpipe cannot map to a known action becomes a blocker, and a plan with
 blockers is refused before it touches anything.
 
+### Decompression, keys and `install`
+
+* `curl … | zstd -d | tar -x`, `zstd -dc f | tar -x`, `tar --zstd`, `tar -I zstd` and the gzip/xz/bz2 equivalents are
+  planned as `Decompress` + `Extract`. zstd uses Python 3.14's stdlib module if present, otherwise the `zstd` binary.
+  Output is size-capped (4 GiB) and partial files are removed on failure.
+* `gpg --dearmor` is done in pure Python (no gpg needed). `--import` and `--verify` run `gpg` with an argv we build.
+  A verify is *assumed* to pass when planning; the executor aborts the run if it doesn't, so a script's
+  "verification failed, continue anyway" branch is never taken. Keyserver fetches and `apt-key add` are blockers.
+* Key files may be written to `/usr/share/keyrings` and `/etc/apt/keyrings` (you still need the permissions).
+  Repository definitions such as `/etc/apt/sources.list.d` are deliberately **not** allowed without `--allow-path`.
+* `install -m MODE src dest` / `-D` / `-d` / `-t` is one `FileOp(install)`: parents created, mode applied, file replaced atomically
+  (never written through a symlink); directories are refused, like the real `install`.
+
+### Executor guardrails
+
+https only (redirects too); writes/removes confined to `$HOME`, the scratch dir, `/usr/local`, `/opt`
+(plus `--allow-path`); `$HOME` itself can't be removed; tar extracted with the `data` filter, zip
+members path-checked and symlinks refused; downloads capped at 1 GiB, sha256 printed, `--pin` enforced,
+GitHub's published digest verified when available; package manager must match the host's.
+
+## Honest limitations
+
+* This is static analysis of a dynamic language. It is a reviewer's aid and a guard, **not a sandbox**.
+  Read the plan.
+* Real-world installers are dynamic. Tried on `aws`, `rustup`, `mise`, `claude`, `opencode`, `kiro`,
+  `codex`, `herdr`, `hermes`: all parse and none comes out silently clean, but most end up with `[conditional]` steps
+  (version looked up at run time, `od`/ELF probes, `jq` over a manifest) and so are *plan-only*. That is the
+  intended failure mode: you see what it would do and what it can't vouch for.
+* Not yet: resolving "latest version" lookups at run time, `gpg`/`cosign` verification, following nested
+  scripts (`--follow`), `sha256sum`-and-compare flows, associative arrays.
+
 ## Development
 
 ```sh

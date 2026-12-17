@@ -5,7 +5,7 @@ import re
 
 from .. import actions as A
 from ..state import Cmd, Res, State, flag_val, has_flag, parse_args
-from .common import srcs_dest, unknown
+from .common import dir_path, srcs_dest, unknown
 
 _MODE = re.compile(r"^([0-7]{3,4}|[ugoa]*[-+=][rwxXst]+(,[ugoa]*[-+=][rwxXst]+)*)$")
 
@@ -28,7 +28,7 @@ def h_cp_mv(st: State, c: Cmd) -> Res:
     srcs, dest = srcs_dest(pos, flags)
     op = "move" if c.argv[0] == "mv" else "copy"
     for s in srcs:
-        st.add(A.FileOp(op=op, src=st.abspath(s), dest=st.abspath(dest) + ("/" if dest.endswith("/") else "")))
+        st.add(A.FileOp(op=op, src=st.abspath(s), dest=dir_path(st, dest) if dest.endswith("/") else st.abspath(dest)))
     st.produced.add(st.abspath(dest))
     return Res("", 0)
 
@@ -63,7 +63,7 @@ def h_install(st: State, c: Cmd) -> Res:
     if has_flag(flags, "-D"):
         st.add(A.MakeDir(path=st.abspath(dest if dest_is_dir else posixpath.dirname(dest.rstrip("/")) or ".")))
     for s_ in srcs:
-        st.add(A.FileOp(op="install", src=st.abspath(s_), dest=st.abspath(dest) + ("/" if dest_is_dir else ""), mode=mode or "755"))
+        st.add(A.FileOp(op="install", src=st.abspath(s_), dest=dir_path(st, dest) if dest_is_dir else st.abspath(dest), mode=mode or "755"))
     st.produced.add(st.abspath(dest))
     return Res("", 0)
 

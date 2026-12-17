@@ -83,4 +83,4 @@ def h_sha256(st: State, c: Cmd) -> Res:
 
 
 HANDLERS = {"gpg": h_gpg, "gpg2": h_gpg, "apt-key": h_aptkey, "sha256sum": h_sha256, "shasum": h_sha256}
-CONSUMES_REDIRECT: set = set()
+CONSUMES_REDIRECT = {"gpg", "gpg2"}

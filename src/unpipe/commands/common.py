@@ -23,6 +23,11 @@ def write_via_redirect(st: State, c: Cmd, content: str):
         st.produced.add(path)
 
 
+def dir_path(st: State, p: str) -> str:
+    """Absolute path with exactly one trailing slash (marks 'copy into this directory')."""
+    return st.abspath(p).rstrip("/") + "/"
+
+
 def srcs_dest(pos: list, flags: list):
     tdir = flag_val(flags, "-t", "--target-directory")
     if tdir:

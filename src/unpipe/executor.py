@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+import bz2
+import gzip
 import hashlib
+import lzma
 import os
 import re
 import shutil
@@ -20,6 +24,7 @@ from . import github, pkgmgr
 from .hostinfo import HostInfo
 
 MAX_DOWNLOAD = 1 << 30
+MAX_UNPACKED = 4 << 30   # 4 GiB of decompressed output
 
 
 class ExecError(Exception):
@@ -53,6 +58,76 @@ def sha256_file(path: str) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def decompress_file(fmt: str, src: str, dest: str, cap: int = MAX_UNPACKED):
+    """Decompress one file. zstd uses the stdlib module when present (3.14+), else the `zstd` binary (argv, no shell)."""
+    def copy(fin):
+        n = 0
+        with open(dest, "wb") as out:
+            while chunk := fin.read(1 << 20):
+                n += len(chunk)
+                if n > cap:
+                    raise ExecError("decompressed output exceeds the size limit (possible decompression bomb)")
+                out.write(chunk)
+
+    try:
+        if fmt == "gzip":
+            with gzip.open(src, "rb") as f:
+                copy(f)
+        elif fmt == "bz2":
+            with bz2.open(src, "rb") as f:
+                copy(f)
+        elif fmt == "xz":
+            with lzma.open(src, "rb") as f:
+                copy(f)
+        elif fmt == "zstd":
+            try:
+                from compression import zstd  # Python 3.14+
+            except ImportError:
+                exe = shutil.which("zstd")
+                if not exe:
+                    raise ExecError("this plan needs zstd; install it (e.g. your package manager's `zstd`) and retry") from None
+                proc = subprocess.Popen([exe, "-d", "-q", "-c", "--", src], stdout=subprocess.PIPE)
+                try:
+                    copy(proc.stdout)
+                finally:
+                    proc.stdout.close()
+                    if proc.wait() != 0:
+                        raise ExecError(f"zstd failed to decompress {src}")
+            else:
+                with zstd.open(src, "rb") as f:
+                    copy(f)
+        else:
+            raise ExecError(f"unsupported compression format {fmt}")
+    except BaseException:
+        if os.path.exists(dest):
+            os.unlink(dest)
+        raise
+
+
+def dearmor(text: str) -> bytes:
+    """ASCII-armored PGP block(s) -> binary packets (what `gpg --dearmor` writes)."""
+    out, body, inside, header = b"", [], False, False
+    for ln in text.splitlines():
+        if ln.startswith("-----BEGIN PGP"):
+            inside, header, body = True, True, []
+        elif ln.startswith("-----END PGP") and inside:
+            try:
+                out += base64.b64decode("".join(body), validate=True)
+            except ValueError as e:
+                raise ExecError(f"corrupt PGP armor: {e}") from None
+            inside = False
+        elif inside:
+            if header and (ln.strip() == "" or ": " in ln):
+                header = ln.strip() != ""
+                continue
+            header = False
+            if not ln.startswith("="):      # '=XXXX' is the CRC24 line
+                body.append(ln.strip())
+    if not out:
+        raise ExecError("input is not ASCII-armored PGP data")
+    return out
 
 
 def apply_mode(current: int, spec: str, is_dir: bool = False) -> int:
@@ -96,7 +171,8 @@ class Executor:
 
     def roots(self) -> list:
         extra = [os.path.realpath(os.path.expanduser(p)) for p in self.opts.allow_paths]
-        base = [self.home, self.tmp, "/usr/local", "/opt"] if self.tmp else [self.home, "/usr/local", "/opt"]
+        keyrings = ["/usr/share/keyrings", "/etc/apt/keyrings"]   # key files only; repo/source definitions stay off-limits
+        base = [self.home, self.tmp, "/usr/local", "/opt", *keyrings] if self.tmp else [self.home, "/usr/local", "/opt", *keyrings]
         return [os.path.realpath(r) for r in base] + extra
 
     # ---- path helpers -----------------------------------------------------------------------
@@ -154,7 +230,7 @@ class Executor:
     def _preflight(self):
         """Fail before changing anything if a path is unresolvable or out of bounds."""
         for a in self.plan.actions:
-            for attr in ("path", "dest"):
+            for attr in ("path", "dest", "homedir", "keyring"):
                 v = getattr(a, attr, None)
                 if v and v not in ("/dev/null", "-") and not isinstance(a, (A.PackageInstall,)):
                     if isinstance(a, A.VerifyChecksum) or isinstance(a, A.ShellRcEdit):
@@ -176,7 +252,49 @@ class Executor:
         os.makedirs(self.resolve(a.path), exist_ok=True)
 
     def do_mkdir(self, a):
-        os.makedirs(self.safe_path(a.path), exist_ok=True)
+        p = self.safe_path(a.path)
+        os.makedirs(p, exist_ok=True)
+        if a.mode:
+            os.chmod(p, apply_mode(os.stat(p).st_mode, a.mode, True))
+
+    def do_decompress(self, a):
+        dest = self.safe_path(a.dest)
+        decompress_file(a.format, self.safe_path(a.src, allow_root=True), dest)
+        self.log(f"      {os.path.getsize(dest)} bytes")
+
+    def do_dearmor_key(self, a):
+        dest = self.safe_path(a.dest)
+        with open(self.resolve(a.src), encoding="utf-8", errors="strict") as f:
+            data = dearmor(f.read())
+        with open(dest, "wb") as f:
+            f.write(data)
+        os.chmod(dest, 0o644)
+
+    def _gpg(self, a, *args):
+        exe = shutil.which("gpg") or shutil.which("gpg2")
+        if not exe:
+            raise ExecError("this plan needs gpg; install gnupg and retry")
+        pre = ["--batch", "--no-tty"]
+        if a.homedir:
+            h = self.safe_path(a.homedir)
+            os.makedirs(h, mode=0o700, exist_ok=True)
+            os.chmod(h, 0o700)
+            pre += ["--homedir", h]
+        if a.keyring:
+            pre += ["--no-default-keyring", "--keyring", self.safe_path(a.keyring)]
+        r = subprocess.run([exe, *pre, *args], capture_output=True, text=True)
+        for line in (r.stderr or "").splitlines()[:6]:
+            self.log("      gpg: " + line)
+        return r.returncode
+
+    def do_gpg_import(self, a):
+        if self._gpg(a, "--import", self.resolve(a.path)) != 0:
+            raise ExecError(f"gpg could not import {a.path}")
+
+    def do_gpg_verify(self, a):
+        if self._gpg(a, "--verify", self.resolve(a.sig), self.resolve(a.path)) != 0:
+            raise ExecError(f"PGP signature verification FAILED for {a.path}; nothing further was run")
+        self.log("      signature OK")
 
     def do_package_install(self, a):
         argv = pkgmgr.build_argv(a.manager, a.packages, a.update_only, self.host.is_root, a.privileged)
@@ -266,6 +384,12 @@ class Executor:
                     if perm:
                         os.chmod(target, perm)
             return
+        with open(archive, "rb") as f:
+            magic = f.read(4)
+        if magic == b"\x28\xb5\x2f\xfd":      # zstd frame: tarfile can't read it directly
+            unpacked = os.path.join(self.tmp, f"unzstd-{os.path.basename(archive)}.tar")
+            decompress_file("zstd", archive, unpacked)
+            archive = unpacked
         with tarfile.open(archive, "r:*") as t:
             members = []
             for m in t.getmembers():
@@ -291,6 +415,18 @@ class Executor:
         if a.dest.endswith("/") or os.path.isdir(dest):
             dest = os.path.join(dest, os.path.basename(src.rstrip("/")))
             self.safe_path(dest)
+        if a.op == "install":
+            if os.path.isdir(src):
+                raise ExecError(f"install: omitting directory {src}")
+            part = f"{dest}.unpipe-{os.getpid()}"
+            try:
+                shutil.copyfile(src, part)
+                os.chmod(part, apply_mode(0o644, a.mode or "755"))
+                os.replace(part, dest)        # atomic; never writes through a symlink or into a running binary
+            finally:
+                if os.path.lexists(part):
+                    os.unlink(part)
+            return
         if a.op == "move":
             shutil.move(src, dest)
         elif os.path.isdir(src):

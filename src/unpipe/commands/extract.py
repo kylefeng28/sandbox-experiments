@@ -100,4 +100,4 @@ def h_decompress(st: State, c: Cmd) -> Res:
 
 
 HANDLERS = {"tar": h_tar, "unzip": h_unzip, **{name: h_decompress for name in DECOMP}}
-CONSUMES_REDIRECT: set = set()
+CONSUMES_REDIRECT = set(DECOMP)

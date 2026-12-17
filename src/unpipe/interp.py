@@ -534,7 +534,7 @@ class Interp:
             return Res(None, None)
         else:
             return C.unknown(st, c, "command not understood")
-        if mode in ("write", "append") and name not in ("echo", "printf", "cat", "curl", "wget", "tee", ":", "true"):
+        if mode in ("write", "append") and name not in C.CONSUMES_REDIRECT:
             C.unknown(st, c, "redirects output to a file")
         return res
 

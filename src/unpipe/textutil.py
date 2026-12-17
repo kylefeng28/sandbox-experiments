@@ -20,7 +20,11 @@ def _int(s) -> int | None:
 
 def _count_args(argv: list) -> tuple[str, int, bool] | None:
     """-> (unit 'n'|'c', count, plus) for head/tail forms: -n N, -nN, -N, -c N, -n +N."""
-    argv = [x for a in argv for x in (["-n", a[1:]] if re.fullmatch(r"-\d+", a) else [a])]   # head -5 == head -n 5
+    fixed = []
+    for i, a in enumerate(argv):                      # head -5 == head -n 5 (but not the value in `-n -5`)
+        after_opt = i > 0 and argv[i - 1] in ("-n", "-c", "--lines", "--bytes")
+        fixed += ["-n", a[1:]] if re.fullmatch(r"-\d+", a) and not after_opt else [a]
+    argv = fixed
     flags, pos = parse_args(argv, {"-n", "-c", "--lines", "--bytes"})
     if pos:
         return None  # file operands: contents unknown
