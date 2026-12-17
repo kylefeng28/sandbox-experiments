@@ -17,7 +17,7 @@ To add a command: write `h_foo(st, c)` in the right module and list it in that m
 from __future__ import annotations
 
 from . import extract, fileops, network, packages, shell, textparsing, verify
-from .common import RC_FILES, dir_path, unknown, write_via_redirect
+from .common import RC_FILES, dir_path, path_risk, unknown, unknown_redirect, write_via_redirect
 
 _MODULES = (network, extract, textparsing, shell, fileops, packages, verify)
 
@@ -33,4 +33,4 @@ for _m in _MODULES:
 
 from .common import srcs_dest
 
-__all__ = ["HANDLERS", "CONSUMES_REDIRECT", "unknown", "write_via_redirect", "srcs_dest", "dir_path", "RC_FILES"]
+__all__ = ["HANDLERS", "CONSUMES_REDIRECT", "unknown", "write_via_redirect", "srcs_dest", "dir_path", "RC_FILES", "path_risk", "unknown_redirect"]

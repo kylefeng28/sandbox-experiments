@@ -258,3 +258,34 @@ class ExecutionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RedirectRiskTests(unittest.TestCase):
+    def risk(self, target, pre=""):
+        p = analyze(f'{pre}echo x | head -c 3 > {target}\nls -l > {target}\n', HOST)
+        return [a.risk for a in p.actions], p
+
+    def test_known_output_is_written_natively(self):
+        p = analyze('echo hello | head -c 3 > "$HOME/f"\n', HOST)
+        (w,) = kinds(p, A.WriteFile)
+        self.assertEqual((w.path, w.content, w.risk), ("$HOME/f", "hel", A.MEDIUM))
+        self.assertTrue(p.executable)
+
+    def test_unknown_output_risk_follows_path(self):
+        cases = {"/tmp/o": A.LOW, '"$UNPIPE_TMP/o"': A.LOW, '"$HOME/o"': A.MEDIUM, "/etc/o": A.HIGH,
+                 '"$HOME/.local/share/$(hostname)/o"': A.MEDIUM, '"$(hostname)/o"': A.HIGH,
+                 '"$HOME/$(hostname)"': A.MEDIUM, '"/tmp$(hostname)"': A.HIGH, '"$HOME/../etc/o"': A.HIGH}
+        for target, want in cases.items():
+            p = analyze(f"ls -l > {target}\n", HOST)
+            (u,) = kinds(p, A.Unknown)
+            self.assertEqual(u.risk, want, target)
+            self.assertFalse(p.executable)
+
+    def test_dev_null_is_ignored(self):
+        p = analyze("ls > /dev/null\ncurl -fsSLO https://x.example/f\n", HOST)
+        self.assertFalse(kinds(p, A.Unknown))
+
+    def test_stream_into_file_with_unknown_size_is_graded(self):
+        p = analyze('curl -fsSL https://x.example/a.zst | zstd -dc | head -c "$(hostname)" > /tmp/out\n', HOST)
+        (u,) = kinds(p, A.Unknown)
+        self.assertEqual(u.risk, A.LOW)

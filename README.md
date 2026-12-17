@@ -105,3 +105,11 @@ uv run python -m unittest discover -s tests -t .
   `-name/-iname/-type/-mindepth/-maxdepth/-mtime +N` become a `find-apply` action: symlinks are not followed and every match is
   validated against the allowed roots before anything is changed. Any other `-exec`, or an unsupported predicate on a destructive
   find, is an `Unknown` blocker.
+
+## Output redirection
+
+`cmd > file` for a command unpipe doesn't specially handle is graded by the destination instead of being a flat "unknown":
+if the command's output is computable (e.g. `head`/`sed`/`awk` on known text) it becomes a native `write-file`; otherwise it is an
+`Unknown` blocker whose risk comes from the path: `/tmp`, `/var/tmp`, scratch dir -> LOW; under `$HOME` -> MEDIUM; anything else,
+a path containing `..`, or a path whose start is unresolved -> HIGH. A partly unknown path is judged by its known directory
+prefix (`$HOME/.local/share/<unknown>` is MEDIUM). `> /dev/null` is ignored.

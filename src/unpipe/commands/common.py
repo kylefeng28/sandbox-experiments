@@ -3,9 +3,37 @@ from __future__ import annotations
 import re
 
 from .. import actions as A
-from ..state import Cmd, Res, State, flag_val
+from ..state import UNRES, Cmd, Res, State, flag_val
 
 RC_FILES = re.compile(r"(\.bashrc|\.bash_profile|\.profile|\.zshrc|\.zprofile|\.zshenv|config\.fish)$")
+
+
+_LOW_ROOTS = ("$UNPIPE_TMP", "/tmp", "/var/tmp", "/dev/null")
+_HOME_ROOTS = ("$HOME", "~", "${HOME}")
+
+
+def _under(path: str, roots) -> bool:
+    return any(path == r or path.startswith(r + "/") for r in roots)
+
+
+def path_risk(path: str) -> str:
+    """How dangerous is writing to `path`? Decided from the statically known prefix:
+    scratch/tmp -> LOW, under $HOME -> MEDIUM, anything else or unknown -> HIGH.
+    A partly unknown path (`$HOME/.local/share/<unknown>`) is judged by its known directory prefix."""
+    if not path:
+        return A.HIGH
+    if UNRES in path:
+        known = path.split(UNRES, 1)[0]
+        if not known.endswith("/"):
+            return A.HIGH                   # the unknown part may extend a directory name
+        path = known.rstrip("/")
+    if ".." in path.split("/"):
+        return A.HIGH                       # could climb out of the prefix
+    if _under(path, _LOW_ROOTS):
+        return A.LOW
+    if _under(path, _HOME_ROOTS):
+        return A.MEDIUM
+    return A.HIGH
 
 
 def unknown(st: State, c: Cmd, reason: str = "") -> Res:
@@ -19,8 +47,18 @@ def write_via_redirect(st: State, c: Cmd, content: str):
     if RC_FILES.search(path):
         st.add(A.ShellRcEdit(path=path, line=content))
     else:
-        st.add(A.WriteFile(path=path, content=content, append=append))
+        a = st.add(A.WriteFile(path=path, content=content, append=append))
+        a.risk = path_risk(path)
         st.produced.add(path)
+
+
+def unknown_redirect(st: State, c: Cmd, reason: str) -> Res:
+    """A command whose output goes to a file we can't reproduce natively: still a blocker,
+    but its risk reflects where the file lives."""
+    path = st.abspath(c.out_path or "")
+    a = st.add(A.Unknown(command=c.raw or " ".join(c.argv), reason=f"{reason}: {path}"))
+    a.risk = path_risk(path)
+    return Res(None, None)
 
 
 def dir_path(st: State, p: str) -> str:

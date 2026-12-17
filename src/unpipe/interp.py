@@ -588,8 +588,12 @@ class Interp:
             return Res(None, None)
         else:
             return C.unknown(st, c, "command not understood")
-        if mode in ("write", "append") and name not in C.CONSUMES_REDIRECT:
-            C.unknown(st, c, "redirects output to a file")
+        if mode in ("write", "append") and name not in C.CONSUMES_REDIRECT and c.out_path != "/dev/null":
+            if res.out is not None and res.stream is None:
+                C.write_via_redirect(st, c, res.out)        # output known: perform the write natively
+                res = Res("", res.rc)
+            else:
+                C.unknown_redirect(st, c, "redirects output we cannot compute to a file")
         return res
 
     # ---- builtins (each takes Cmd) ----------------------------------------------------
