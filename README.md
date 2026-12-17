@@ -90,3 +90,18 @@ GitHub's published digest verified when available; package manager must match th
 ```sh
 uv run python -m unittest discover -s tests -t .
 ```
+
+
+
+## sed, awk and find
+
+* `sed` / `awk` on known text are evaluated by unpipe's own engines, so `v=$(echo "$tag" | sed 's/^v//')` stays resolved.
+  sed supports `s` (flags `g p i N`), `y d p q =`, addresses (`N`, `$`, `/re/`, ranges, `!`), BRE and `-E`.
+  awk supports fields, `NR`/`NF`, patterns, `-F`/`-v`, `printf`, simple arithmetic and `substr/length/tolower/toupper`.
+  Unsupported syntax leaves the value unresolved (so anything depending on it is marked conditional); it is not executed.
+* `sed -i[SUFFIX] script file` becomes an `edit-file` action: applied natively (atomic replace, mode kept, optional backup,
+  path confined to the allowed roots, symlinks refused).
+* `find` that only searches is harmless. `-delete`, `-exec rm -rf {} +` and `-exec chmod MODE {} +` with
+  `-name/-iname/-type/-mindepth/-maxdepth/-mtime +N` become a `find-apply` action: symlinks are not followed and every match is
+  validated against the allowed roots before anything is changed. Any other `-exec`, or an unsupported predicate on a destructive
+  find, is an `Unknown` blocker.
