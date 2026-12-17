@@ -155,7 +155,8 @@ The interpreter consumes one AST (defined in `shparse.py`); *backends* in `parsi
 | `bashlex` | adapter over the [`bashlex`](https://pypi.org/project/bashlex/) package (`pip install bashlex`, or the `bashlex` extra) | structure comes from bashlex, but each word is re-lexed by our word lexer so quoting semantics match. bashlex itself rejects `[[ ]]`, `(( ))`, `case`, `$#`, quoted heredoc delimiters and more, so it parses **none** of the 9 sample installers; failures fail closed |
 | shellcheck | **not a backend**: it emits diagnostics, not a syntax tree | used as an independent syntax check (SC1xxx errors) |
 
-`--parser bashlex` selects a backend. `--cross-check` parses the script with every other available parser and asks shellcheck
+`--parser bashlex` selects a backend; bashlex is an optional extra, so run it as `uv run --extra bashlex unpipe --parser bashlex …`
+(or `uv sync --extra bashlex` once). Without it installed, unpipe says so and exits 2. `--cross-check` parses the script with every other available parser and asks shellcheck
 whether it is syntactically valid; any structural disagreement, or a validity disagreement with shellcheck, adds an `Unknown`
 blocker, because "we parsed it differently from bash" is the failure that matters for a tool like this. A second parser that merely
 can't handle the script is only a note on stderr. Shellcheck agrees with the built-in parser's accept/reject verdict on all 9 samples.

@@ -38,6 +38,7 @@ def _bashlex() -> Backend:
 
 
 FACTORIES: dict[str, Callable[[], Backend]] = {"builtin": _builtin, "bashlex": _bashlex}
+HINTS = {"bashlex": "install it with `uv run --extra bashlex unpipe ...`, `uv sync --extra bashlex`, or `pip install bashlex`"}
 _instances: dict[str, Backend] = {}
 _current = "builtin"
 
@@ -49,7 +50,8 @@ def get(name: str) -> Backend:
         try:
             _instances[name] = FACTORIES[name]()
         except ImportError as e:
-            raise ValueError(f"parser {name!r} is not available: {e}") from None
+            hint = f" ({HINTS[name]})" if name in HINTS else ""
+            raise ValueError(f"parser {name!r} is not available: {e}{hint}") from None
     return _instances[name]
 
 
