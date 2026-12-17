@@ -24,6 +24,7 @@ class HostInfo:
     machine: str = "x86_64"
     os_release: dict = field(default_factory=dict)
     uid: int = 1000
+    libc: str | None = "gnu"
     pkg_manager: str | None = None
     tools: frozenset | None = None
 
@@ -50,7 +51,7 @@ class HostInfo:
         return shutil.which(name) is not None
 
     def with_overrides(self, os_: str | None = None, arch: str | None = None,
-                       distro: str | None = None) -> "HostInfo":
+                       distro: str | None = None) -> HostInfo:
         h = self
         if os_:
             h = replace(h, kernel={"linux": "Linux", "darwin": "Darwin", "macos": "Darwin"}.get(os_.lower(), os_))
@@ -58,8 +59,10 @@ class HostInfo:
             h = replace(h, machine=_ARCH_CANON.get(arch, arch))
         if distro:
             h = replace(h, os_release={**h.os_release, "ID": distro})
+        if distro == "alpine":
+            h = replace(h, libc="musl")
         if h.os == "darwin":
-            h = replace(h, pkg_manager="brew", os_release={} if not distro else h.os_release)
+            h = replace(h, pkg_manager="brew", libc=None, os_release={} if not distro else h.os_release)
         elif distro and distro in _DISTRO_PM:
             h = replace(h, pkg_manager=_DISTRO_PM[distro])
         return h
@@ -92,7 +95,9 @@ def detect() -> HostInfo:
                 rel = parse_os_release(f.read())
         except OSError:
             pass
+    libc = None if kernel == "Darwin" else ("gnu" if platform.libc_ver()[0] == "glibc" else
+                                           "musl" if rel.get("ID") == "alpine" or os.path.exists("/lib/ld-musl-" + machine + ".so.1") else "gnu")
     pm = "brew" if kernel == "Darwin" else _pm_from_release(rel)
     if pm is None:
         pm = next((name for name in _PM_BINARIES if shutil.which(name)), None)
-    return HostInfo(kernel=kernel, machine=machine, os_release=rel, uid=os.getuid(), pkg_manager=pm)
+    return HostInfo(kernel=kernel, machine=machine, os_release=rel, uid=os.getuid(), pkg_manager=pm, libc=libc)
