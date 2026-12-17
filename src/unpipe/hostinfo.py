@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import platform
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 _DISTRO_PM = {
     "debian": "apt", "ubuntu": "apt",
@@ -48,6 +48,21 @@ class HostInfo:
         if self.tools is not None:
             return name in self.tools
         return shutil.which(name) is not None
+
+    def with_overrides(self, os_: str | None = None, arch: str | None = None,
+                       distro: str | None = None) -> "HostInfo":
+        h = self
+        if os_:
+            h = replace(h, kernel={"linux": "Linux", "darwin": "Darwin", "macos": "Darwin"}.get(os_.lower(), os_))
+        if arch:
+            h = replace(h, machine=_ARCH_CANON.get(arch, arch))
+        if distro:
+            h = replace(h, os_release={**h.os_release, "ID": distro})
+        if h.os == "darwin":
+            h = replace(h, pkg_manager="brew", os_release={} if not distro else h.os_release)
+        elif distro and distro in _DISTRO_PM:
+            h = replace(h, pkg_manager=_DISTRO_PM[distro])
+        return h
 
 
 def parse_os_release(text: str) -> dict:
