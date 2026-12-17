@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 
-from . import __version__, fetch, hostinfo, parsing
+from . import __version__, fetch, history, hostinfo, parsing, plandiff
 from . import actions as A
 from .parsing import crosscheck
 from .executor import ExecError, Executor, Options
@@ -32,6 +32,11 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="(default on) also parse with the other available parsers and shellcheck; a disagreement blocks "
                          "execution. Use --no-cross-check to skip")
     ap.add_argument("-v", "--verbose", action="store_true", help="show parser cross-check notes")
+    ap.add_argument("--history", action="store_true", help="list the versions of this script unpipe has seen/run, then exit")
+    ap.add_argument("--no-history", action="store_true", help="don't read or write the per-source history/cache")
+    ap.add_argument("--history-dir", metavar="DIR", help="where history is kept (default: $XDG_STATE_HOME/unpipe)")
+    ap.add_argument("--as", dest="as_", metavar="ID", help="track history under this name instead of the script's URL/path")
+    ap.add_argument("--diff", action="store_true", help="when the script changed since the last run, always show the text diff")
     ap.add_argument("--json", action="store_true", help="print the plan as JSON (implies --plan)")
     ap.add_argument("--arg", action="append", default=[], help="extra argument passed to the script (repeatable)")
     ap.add_argument("--os", dest="os_", help="analyze for another OS (linux|darwin)")
@@ -72,6 +77,79 @@ def _can_prompt() -> bool:
         return False
 
 
+def _list_history(ns) -> int:
+    src = ns.source
+    if src == "-":
+        print("unpipe: --history needs a URL or file to look up", file=sys.stderr)
+        return 2
+    one = fetch.parse_oneliner(src) if " " in src else None
+    ident = ns.as_ or history.identity(src, one[0] if one else src)
+    versions = history.History(ns.history_dir).versions(ident)
+    if not versions:
+        print(f"no history for {ident}")
+        return 0
+    print(f"history for {ident}")
+    print(f"  {'first seen':<11} {'last seen':<11} {'last run':<11} {'sha256':<10} {'risk':<7} blockers")
+    for v in sorted(versions, key=lambda v: v.first_seen):
+        print(f"  {history.short_date(v.first_seen):<11} {history.short_date(v.last_seen):<11} "
+              f"{history.short_date(v.last_ok_run):<11} {v.sha256[:8]:<10} {v.risk or '?':<7} {v.blockers}")
+    return 0
+
+
+def _track_history(ns, src, plan, host):
+    """Record this script, compare it with the version last run, and print what changed.
+    Returns (History, source id) when tracking is on, else (None, None)."""
+    if ns.no_history:
+        return None, None, None
+    ident = ns.as_ or history.identity(ns.source, src.origin)
+    if ident is None:
+        return None, None, None
+    h = history.History(ns.history_dir)
+    try:
+        baseline, cur, is_new = h.record_seen(ident, src.text, plan.sha256, src.args, plan.max_risk, len(plan.blockers()))
+    except OSError as e:
+        print(f"unpipe: history disabled ({e})", file=sys.stderr)
+        return None, None, None
+    info = {"source": ident, "new": is_new, "baseline": baseline.sha256 if baseline else None}
+    sha8 = plan.sha256[:8]
+    if baseline is None:
+        print(f"history: first time this source has been seen (sha256 {sha8}); recorded." if is_new else
+              f"history: seen before ({history.short_date(cur.first_seen)}), never run; no other version on record.")
+        return h, ident, info
+    if baseline.sha256 == plan.sha256:
+        print(f"history: unchanged since you last ran it on {history.short_date(baseline.last_ok_run)} (sha256 {sha8}).")
+        return h, ident, info
+    old_text = h.text(ident, baseline.sha256)
+    when = (f"you last ran it on {history.short_date(baseline.last_ok_run)}" if baseline.last_ok_run
+            else f"it was last seen on {history.short_date(baseline.last_seen)} (never run)")
+    print(f"history: THE SCRIPT HAS CHANGED since {when}")
+    print(f"         sha256 {baseline.sha256[:8]} -> {sha8}")
+    if old_text is None:
+        print("         (the old script text is no longer in the cache, so no comparison is possible)")
+        return h, ident, info
+    try:
+        old_plan = analyze(old_text, host, src.origin, src.args)
+        summary = plandiff.summarize(old_plan, plan, old_text, src.text)
+    except Exception as e:          # never let history break the main flow
+        print(f"         (could not compare with the previous version: {e})")
+        return h, ident, info
+    print("what changed in what the script does (old version re-analyzed on this machine):")
+    print(plandiff.render_summary(summary))
+    info["changes"] = summary.to_dict()
+    diff = plandiff.unified(old_text, src.text, f"previous ({history.short_date(baseline.last_ok_run or baseline.last_seen)} {baseline.sha256[:8]})",
+                            f"current ({sha8})")
+    if ns.diff:
+        print("\n" + diff)
+    elif _can_prompt() and not ns.json:
+        answer = _tty_input("\nShow the full text diff against that version? [y/N] ")
+        if answer and answer.strip().lower() in ("y", "yes"):
+            print("\n" + diff)
+    else:
+        print("  (pass --diff to see the text diff)")
+    print()
+    return h, ident, info
+
+
 def main(argv: list | None = None) -> int:
     ap = _build_parser()
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -84,6 +162,8 @@ def main(argv: list | None = None) -> int:
             ap.error("no script given: pass a URL/file, or pipe one in (curl -fsSL URL | unpipe)")
         source = "-"
     ns.source = source
+    if ns.history:
+        return _list_history(ns)
 
     try:
         parsing.use(ns.parser)
@@ -102,9 +182,18 @@ def main(argv: list | None = None) -> int:
             plan.warnings.append(f"parser cross-check: {d}")
             plan.actions.append(A.Unknown(command="<script>", reason=f"parsers disagree: {d}"))
 
+    hist, ident, info = None, None, None
     if ns.json:
-        print(json.dumps(plan.to_dict(), indent=2))
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):     # keep stdout pure JSON; the summary goes into the document
+            hist, ident, info = _track_history(ns, src, plan, host)
+        doc = plan.to_dict()
+        if info:
+            doc["history"] = info
+        print(json.dumps(doc, indent=2))
         return 0
+    hist, ident, info = _track_history(ns, src, plan, host)
     if ns.plan:
         print(render(plan))
         return 0
@@ -128,15 +217,24 @@ def main(argv: list | None = None) -> int:
         if answer.strip().lower() not in ("y", "yes"):
             print("aborted.")
             return 1
+    def note_run(status: str):
+        if hist and not ns.dry_run:
+            try:
+                hist.record_run(ident, plan.sha256, status)
+            except OSError:
+                pass
     try:
         print()
         ex.execute()
     except (ExecError, OSError, ValueError, RuntimeError) as e:
+        note_run("failed")
         print(f"\nunpipe: {e}", file=sys.stderr)
         return 1
     except Exception as e:  # subprocess.CalledProcessError, tarfile errors, ...
+        note_run("failed")
         print(f"\nunpipe: failed: {e}", file=sys.stderr)
         return 1
+    note_run("ok")
     print("\ndone.")
     return 0
 

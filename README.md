@@ -192,3 +192,43 @@ Checksum and signature checks are first-class plan steps, shown with *where each
 * A key embedded in the script has its fingerprint computed at plan time (needs `gpg` on the machine; nothing is imported).
   At run time the executor logs the key fingerprint, the signer (`good signature from …`, `signed by key …`), and for checksums
   both the expected and the actual digest, and it refuses a signature made by a different key than the one the plan showed.
+
+## History and change detection
+
+unpipe remembers every script it sees, keyed by its source (the URL, or the file's absolute path, or `--as ID`), so it can tell
+you when an installer changed. For each source it stores each distinct version (by sha256) with first/last seen, run dates
+(`ok`/`failed`), and the script text, as **data that is never executed**. Default location: `$UNPIPE_STATE_DIR`, else
+`$XDG_STATE_HOME/unpipe`, else `~/.local/state/unpipe` (mode 700).
+
+When the sha256 differs from the version you last *ran* (or, if you never ran one, the most recently seen different version),
+unpipe always prints a summary of what changed **in what the script does**, then offers the text diff:
+
+```
+history: THE SCRIPT HAS CHANGED since you last ran it on 2026-11-17
+         sha256 f6d9f3bb -> 2c5506d1
+what changed in what the script does (old version re-analyzed on this machine):
+  risk:          HIGH (unchanged)
+  verification:  0 -> 3 checksum/signature checks          (or "... (FEWER CHECKS THAN BEFORE)")
+  download hosts: +downloads.claude.ai -old-bucket.example.invalid
+  steps:         10 -> 18
+  script text:   +3 -5 lines
+  steps changed (same step, different details):
+    ~ download https://[old-bucket.example.invalid -> downloads.claude.ai]/claude-code-releases/latest -> <captured>
+  steps added:
+    + verify sha256 of $HOME/.claude/downloads/claude-⟦version⟧-⟦platform⟧  [conditional]
+      expected value comes from: $checksum, derived from the response of https://downloads.claude.ai/.../manifest.json
+Show the full text diff against that version? [y/N]
+```
+
+* The old script is **re-analyzed with the current host and the current unpipe**, so the two plans are directly comparable
+  (the summary compares parsed steps, not text). A cosmetic edit says "what it does is unchanged".
+* On a terminal it asks before printing the text diff; `--diff` always prints it (also off a terminal); otherwise it hints.
+* Flags: `--history` (list recorded versions for a source), `--no-history`, `--history-dir DIR`, `--as ID`, `--diff`.
+  `--json` includes a `history` object with the same summary. Scripts read from stdin aren't tracked.
+* Only `--run`/an accepted prompt that actually executes counts as a run (`--plan` and `--dry-run` don't); failed runs are
+  recorded as `failed` and don't become the comparison baseline.
+* A corrupt or unwritable history never blocks the run (it prints `history disabled` and carries on). At most 100 versions per
+  source are kept.
+
+Try it offline with the bundled synthetic older versions of the mise, rustup and claude installers: see `examples/README.md`
+(`examples/seed_history.py` pretends you ran them last month).

@@ -42,6 +42,8 @@ script text ──parsing/──▶ AST (shparse nodes) ──interp.py──▶
 - `actions.py` — the IR. Every action has a `risk` (low/medium/high), `executable`, and `conditional`.
 - `executor.py` — performs actions natively (no shell). `state.py` — `State`, `Cmd`, `Res`, `Stream`, `parse_args`.
 - `sedlib.py`, `awklib.py`, `commands/textparsing.py` — pure sed/awk/head/tail/cut/tr engines on *known text*.
+- `history.py` — per-source version store (sha256 + dates + script text, kept as data); `plandiff.py` — summary of parsed-plan
+  changes between two versions (the old script is re-analyzed now, not replayed from storage).
 - `cli.py` — flags `--plan`, `--run`, `--parser`, `--[no-]cross-check` (default on); no flag = plan then prompt via `/dev/tty`.
 
 ## Invariants — do not break these
@@ -67,9 +69,14 @@ script text ──parsing/──▶ AST (shparse nodes) ──interp.py──▶
    file N" so the `[ "$actual" = "$expected" ]` idiom can be recognised). Keep that when touching hashing or gpg code, and
    log exact digests / fingerprints at execution time.
 
+8. **History stores scripts as inert data.** Never execute, source or import anything from the history dir. Tests (and any
+   manual runs) must set `UNPIPE_STATE_DIR`/`HOME` to a temp dir so they don't write to the real `~/.local/state/unpipe`.
+   A history failure must never break the main flow.
+
 ## Conventions
 
 - Tests: stdlib `unittest`, files in `tests/`. Add a test with every behavior change. Fixtures in `tests/fixtures/`.
+- Project name: **unpipe** (the env var is `UNPIPE_TMP`, state dir `unpipe`).
 - Keep it modular, not over-engineered. No new required dependencies; optional ones go in `[project.optional-dependencies]`
   and must degrade gracefully (clear error + install hint).
 - Update `README.md` when behavior or flags change.
