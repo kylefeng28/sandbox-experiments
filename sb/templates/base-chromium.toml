@@ -1,0 +1,11 @@
+name = "base-chromium"
+description = "Chromium-family browsers on macOS (seatbelt): crashpad, rendezvous, singleton socket"
+extends = ["base-macos-gui"]
+
+seatbelt_features = ["chromium"]
+
+# ProcessSingleton binds a unix socket (SingletonSocket) in the per-user temp
+# dir; without this Chromium aborts with "Failed to bind() ... SingletonSocket".
+unix_socket_bind = ["$DARWIN_USER_TEMP_DIR"]
+
+# (the per-user temp dir itself is already rw through base-macos)

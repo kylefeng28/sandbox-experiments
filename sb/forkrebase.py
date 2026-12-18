@@ -122,6 +122,10 @@ def diff_policies(old: P.Policy, new: P.Policy) -> list:
             out.append(f"~ {p} {a[p]} -> {b[p]}")
     for label, x, y in (("net", old.net.mode, new.net.mode), ("root", old.root, new.root),
                         ("nested", old.nested, new.nested),
+                        ("mach_register", list(old.mach_register), list(new.mach_register)),
+                        ("unix_socket_bind", list(old.unix_socket_bind), list(new.unix_socket_bind)),
+                        ("seatbelt_features", list(old.seatbelt_features), list(new.seatbelt_features)),
+                        ("launch", old.launch, new.launch),
                         ("env.allow", list(old.env.allow), list(new.env.allow)),
                         ("env.set", dict(old.env.set), dict(new.env.set)),
                         ("limits", old.limits, new.limits)):

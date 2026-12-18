@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import sys
 
 NOT_IMPLEMENTED = 2
@@ -346,6 +347,22 @@ def _policy_cmd(args: argparse.Namespace) -> int:
                     f"env allow: {', '.join(pol.env.allow) or '-'}")
         if pol.env.set:
             text.append("env set:   " + ", ".join(f"{k}={v}" for k, v in pol.env.set.items()))
+        # M7.5 (seatbelt-only) fields, shown only when set
+        if pol.mach_register:
+            out["mach_register"] = list(pol.mach_register)
+            text.append("mach register: " + ", ".join(pol.mach_register))
+        if pol.unix_socket_bind:
+            out["unix_socket_bind"] = list(pol.unix_socket_bind)
+            text.append("unix socket bind: " + ", ".join(pol.unix_socket_bind))
+        if pol.seatbelt_features:
+            out["seatbelt_features"] = list(pol.seatbelt_features)
+            text.append("seatbelt features: " + ", ".join(pol.seatbelt_features))
+        if pol.launch is not None:
+            out["launch"] = {"command": pol.launch.command, "args": list(pol.launch.args),
+                             "env": dict(pol.launch.env)}
+            text.append("launch:    " + " ".join(shlex.quote(a) for a in pol.launch.argv())
+                        + ("   env " + ", ".join(f"{k}={v}" for k, v in pol.launch.env.items())
+                           if pol.launch.env else ""))
         rows = [[r.mode, (f"{r.path}  <- {r.src}" if r.remapped else r.path), r.source or "-"]
                 for r in rules]
         text.append(instance._table(rows, ["MODE", "PATH", "SOURCE"]))
@@ -403,6 +420,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--backend", choices=["bwrap", "srt", "seatbelt", "auto"])
     sp.add_argument("--dry-run", action="store_true", dest="dry_run",
                     help="print the command that would run (secrets hidden) without running it")
+    sp.add_argument("--no-launch", action="store_true", dest="no_launch",
+                    help="app templates: ignore the template's [launch] and run the command after -- instead")
     sp.add_argument("-v", "--verbose", action="store_true",
                     help="seatbelt: print where the generated .sb profile was saved")
     sp.set_defaults(func=_run_cmd)

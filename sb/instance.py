@@ -89,6 +89,13 @@ def policy_to_dict(pol: P.Policy) -> dict:
     lim = {k: v for k, v in dataclasses.asdict(pol.limits).items() if v is not None}
     if lim:
         d["limits"] = lim
+    # M7.5 fields (only when set, so older snapshots stay byte-identical)
+    for key in ("mach_register", "unix_socket_bind", "seatbelt_features"):
+        if getattr(pol, key):
+            d[key] = list(getattr(pol, key))
+    if pol.launch is not None:
+        d["launch"] = {"command": pol.launch.command, "args": list(pol.launch.args),
+                       "env": dict(pol.launch.env)}
     return d
 
 

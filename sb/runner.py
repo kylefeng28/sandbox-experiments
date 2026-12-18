@@ -59,15 +59,34 @@ def build_argv(template: str, cmd: Sequence[str], *, workspace: Optional[str] = 
     return L.apply(argv, pol.limits) if limits else argv  # M2.3 resource limits
 
 
+def prepare_app_data(pol: P.Policy) -> list:
+    """Create the ``$APP_DATA`` directories the policy grants rw (M7.5) with mode
+    0700: the app data root and every directory below it down to each granted
+    one.  Called right before a real launch, never from previews / ``--dry-run``.
+    Returns the directories it created."""
+    made: list = []
+    root = pol.app_data
+    for d in P.app_data_dirs(pol):
+        rel = os.path.relpath(d, root)
+        cur = root
+        for lvl in ([""] if rel == "." else ["", *rel.split(os.sep)]):
+            cur = os.path.join(cur, lvl) if lvl else cur
+            if not os.path.isdir(cur):
+                os.makedirs(os.path.dirname(cur), exist_ok=True)   # e.g. the sb/ parent of apps
+                os.mkdir(cur, 0o700)
+                made.append(cur)
+    return made
+
+
 def run(args) -> int:
     cmd = list(args.cmd or [])
     if cmd and cmd[0] == "--":
         cmd = cmd[1:]
-    if not cmd:
-        print("sb run: no command given (use: sb run -t TEMPLATE -- cmd ...)", file=sys.stderr)
-        return 2
     if not args.template:
-        print("sb run: -t/--template is required", file=sys.stderr)
+        if not cmd:
+            print("sb run: no command given (use: sb run -t TEMPLATE -- cmd ...)", file=sys.stderr)
+        else:
+            print("sb run: -t/--template is required", file=sys.stderr)
         return 2
     try:
         env = dict(os.environ)
@@ -75,10 +94,17 @@ def run(args) -> int:
         pol = ephemeral_policy(templates.load(args.template, workspace=ws, workspace_source=wsrc,
                                               home=env.get("HOME")),
                                getattr(args, "net", None))
+        if pol.launch is not None and not getattr(args, "no_launch", False):
+            # M7.5 app template: exec the app binary directly; trailing args are appended
+            pol, cmd = P.apply_launch(pol, cmd)
+        elif not cmd:
+            print("sb run: no command given (use: sb run -t TEMPLATE -- cmd ...)", file=sys.stderr)
+            return 2
         name = backends.resolve_name(getattr(args, "backend", None) or pol.backend, pol)
         if getattr(args, "dry_run", False):
             from sb import preview
             return preview.dry_run(pol, name, cmd)
+        prepare_app_data(pol)   # real runs only (a dry run never creates anything)
         if name == "srt":
             return _run_child_backend(SrtBackend(), pol, cmd, env)
         if name == "seatbelt":

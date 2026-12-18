@@ -108,6 +108,12 @@ class BwrapBackend(Backend):
         ctx = instance_dirs or LaunchContext()
         if not cmd:
             raise BackendError("no command given")
+        # M7.5: Mach / unix-socket grants only exist in seatbelt; fail closed rather than drop them
+        if policy.mach_register or policy.unix_socket_bind:
+            from sb.explain import check_backend
+            raise BackendError("bwrap cannot honor this policy:\n  - " + "\n  - ".join(
+                i.message for i in check_backend(policy, "bwrap")
+                if i.severity == "error" and i.code in ("mach", "unix_socket")))
         home = env.get("HOME") or os.path.expanduser("~")
         a: list = [self.bwrap_bin]
 

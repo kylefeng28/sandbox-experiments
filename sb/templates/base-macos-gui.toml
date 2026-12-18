@@ -1,0 +1,38 @@
+name = "base-macos-gui"
+description = "macOS GUI apps (seatbelt): GPU, window server, clipboard, keychain, ~/Downloads, full network"
+# Building block for app templates (chrome, brave, edge, firefox; see
+# docs/TEMPLATES.md "App templates").  macOS only: the grants are seatbelt
+# features, so the bwrap / srt backends report an error for it.
+extends = ["base-macos", "keychain"]
+backend = "auto"   # seatbelt on macOS
+
+# Opt-in blocks of Mach / IOKit / preference grants (ported from
+# agent-safehouse), see seatbelt._FEATURES.  `launch-services` is NOT
+# listed: apps started through it run OUTSIDE the sandbox.
+seatbelt_features = ["gpu", "macos-gui", "clipboard"]
+
+# A browser needs the network.
+net = { mode = "full" }
+
+# Downloads land here; the app's own profile / data lives under $APP_DATA
+# (~/Library/Application Support/sb/apps, created 0700 before launch).
+[[path]]
+path = "~/Downloads"
+mode = "rw"
+platform = "darwin"
+
+# Apps resolve their own bundle and sibling frameworks through /Applications.
+[[path]]
+path = "/Applications"
+mode = "ro"
+platform = "darwin"
+
+# Fonts: the ones the user installed and the machine-wide /Library/Fonts.
+[[path]]
+path = "~/Library/Fonts"
+mode = "ro"
+platform = "darwin"
+[[path]]
+path = "/Library/Fonts"
+mode = "ro"
+platform = "darwin"

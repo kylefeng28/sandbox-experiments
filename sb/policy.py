@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, NamedTuple, Optional, Union
 
+
 TEMPORARY_MODE = {"overlay": "tmp-overlay", "file-overlay": "tmp-file-overlay"}
 OVERLAY_MODES = (*TEMPORARY_MODE, *TEMPORARY_MODE.values())
 MODES = ("ro", "rw", *OVERLAY_MODES, "deny")
@@ -40,7 +41,14 @@ NET_MODES = ("none", "full")
 MODE_RANK = {"deny": 4, **dict.fromkeys(OVERLAY_MODES, 3), "ro": 2, "rw": 1}
 
 _TOP_KEYS = {"name", "description", "extends", "backend", "root", "workspace",
-             "path", "net", "env", "limits", "nested"}
+             "path", "net", "env", "limits", "nested",
+             # M7.5 (seatbelt only): extra Mach / unix-socket / GUI grants and an
+             # app launch spec (see ``Launch``)
+             "mach_register", "unix_socket_bind", "seatbelt_features", "launch"}
+# ``seatbelt_features = [...]`` (M7.5): opt-in blocks of seatbelt grants a GUI
+# app needs; the SBPL for each lives in ``sb.backends.seatbelt._FEATURES``.
+SEATBELT_FEATURES = ("gpu", "macos-gui", "clipboard", "launch-services",
+                     "chromium", "keychain")
 _GLOB_CHARS = set("*?[")
 
 
@@ -161,6 +169,20 @@ def parse_bind(spec: str, *, allow_relative_src: bool = False) -> tuple:
 
 
 @dataclass(frozen=True)
+class Launch:
+    """App launch spec (M7.5): what ``sb run -t TEMPLATE`` execs when no command
+    is given.  ``command`` is run DIRECTLY (never through ``open``/Launch
+    Services, which would start the app outside the sandbox); extra CLI args after
+    ``--`` are appended to ``args``; ``env`` is set inside the sandbox."""
+    command: str = ""
+    args: tuple[str, ...] = ()
+    env: dict = field(default_factory=dict)
+
+    def argv(self, extra: Iterable[str] = ()) -> list:
+        return [self.command, *self.args, *extra]
+
+
+@dataclass(frozen=True)
 class NetPolicy:
     mode: str = "none"
 
@@ -224,6 +246,12 @@ class Policy:
     unsets: tuple = ()   # tuple[UnsetRecord]; provenance only, never hashed
     platform: str = ""   # platform the ``platform = ...`` entries were resolved for
     inactive: tuple = ()   # tuple[InactiveRule]; provenance only, never hashed
+    # M7.5, seatbelt only (bwrap/srt report an error-severity issue, see explain):
+    mach_register: tuple[str, ...] = ()      # Mach global-name prefixes/names the app may register + look up
+    unix_socket_bind: tuple[str, ...] = ()   # absolute dirs where unix sockets may be bound / connected
+    seatbelt_features: tuple[str, ...] = ()  # names from SEATBELT_FEATURES
+    launch: Optional[Launch] = None          # app launch spec (any backend)
+    app_data: str = ""   # what ``$APP_DATA`` expanded to (provenance, never hashed)
 
 
 @dataclass(frozen=True)
@@ -318,6 +346,10 @@ class _Layer:
     nested: Optional[bool] = None
     name: str = ""
     inactive: list = field(default_factory=list)   # InactiveRule: other-platform entries
+    mach_register: list = field(default_factory=list)       # list-append, deduped
+    unix_socket_bind: list = field(default_factory=list)    # list-append, deduped
+    seatbelt_features: list = field(default_factory=list)   # list-append, deduped
+    launch: Optional[dict] = None   # {"command", "args", "env"}: command/args replace, env merges
 
     def overlay(self, child: "_Layer") -> None:
         for attr in ("backend", "root", "workspace", "net", "nested"):
@@ -334,6 +366,15 @@ class _Layer:
                 self.env_allow_secrets.append(a)
         self.env_set.update(child.env_set)
         self.limits.update(child.limits)
+        for attr in ("mach_register", "unix_socket_bind", "seatbelt_features"):
+            mine = getattr(self, attr)
+            for a in getattr(child, attr):
+                if a not in mine:
+                    mine.append(a)
+        if child.launch is not None:
+            cur = self.launch or {}
+            self.launch = {**cur, **{k: v for k, v in child.launch.items() if k != "env"},
+                           "env": {**cur.get("env", {}), **child.launch.get("env", {})}}
 
 
 def _parse_platforms(value, where: str, layer: str) -> tuple:
@@ -465,6 +506,47 @@ def _parse_layer(data: dict, layer: str, platform: Optional[str] = None) -> tupl
         if "tasks" in lim and (not isinstance(lim["tasks"], int) or isinstance(lim["tasks"], bool)):
             raise PolicyError(f"{layer}: limits.tasks must be an integer")
         L.limits = dict(lim)
+
+    for key in ("mach_register", "unix_socket_bind", "seatbelt_features"):
+        if key in data:
+            vals = data[key]
+            if not isinstance(vals, list) or not all(isinstance(v, str) and v.strip() for v in vals):
+                raise PolicyError(f"{layer}: {key} must be a list of non-empty strings")
+            if key == "seatbelt_features":
+                for v in vals:
+                    if v not in SEATBELT_FEATURES:
+                        raise PolicyError(f"{layer}: " + _bad("seatbelt_features entry", v, SEATBELT_FEATURES))
+            if key == "mach_register":
+                for v in vals:
+                    if any(c in v for c in '"\\ \t\n*'):
+                        raise PolicyError(f"{layer}: mach_register entry {v!r} must be a plain Mach "
+                                          "service name or name prefix (ending in '.')")
+            if key == "unix_socket_bind":
+                for v in vals:
+                    if _is_glob(v) or v.startswith("@"):
+                        raise PolicyError(f"{layer}: unix_socket_bind entry {v!r} must be a directory "
+                                          "path (no globs or @tokens)")
+            setattr(L, key, list(dict.fromkeys(vals)))
+
+    if "launch" in data:
+        ln = data["launch"]
+        if not isinstance(ln, dict):
+            raise PolicyError(f"{layer}: [launch] must be a table")
+        _check_keys(ln, {"command", "args", "env"}, "[launch]", layer)
+        spec: dict = {}
+        if "command" in ln:
+            if not isinstance(ln["command"], str) or not ln["command"].strip():
+                raise PolicyError(f"{layer}: launch.command must be a non-empty string")
+            spec["command"] = ln["command"]
+        if "args" in ln:
+            if not isinstance(ln["args"], list) or not all(isinstance(a, str) for a in ln["args"]):
+                raise PolicyError(f"{layer}: launch.args must be a list of strings")
+            spec["args"] = list(ln["args"])
+        if "env" in ln:
+            if not isinstance(ln["env"], dict) or not all(isinstance(v, str) for v in ln["env"].values()):
+                raise PolicyError(f"{layer}: launch.env must be a table of strings")
+            spec["env"] = dict(ln["env"])
+        L.launch = spec
     return L, ext
 
 
@@ -500,9 +582,33 @@ def _darwin_user_temp_dir() -> str:
         return "/var/empty/sb-no-darwin-user-temp-dir"
 
 
+def app_data_dir(home: str, platform: Optional[str] = None) -> str:
+    """What ``$APP_DATA`` expands to (M7.5): the per-app private data root that
+    app templates (browsers) keep their isolated profiles under.  macOS:
+    ``~/Library/Application Support/sb/apps``; elsewhere ``~/.local/share/sb/apps``."""
+    if (platform or current_platform()) == "darwin":
+        return os.path.join(home, "Library", "Application Support", "sb", "apps")
+    return os.path.join(home, ".local", "share", "sb", "apps")
+
+
+def _expand_text(text: str, home: str, cwd: str, workspace: str) -> str:
+    """Token expansion for free-form strings (``launch.args`` / ``launch.env``):
+    like :func:`_expand_tokens` but a leading ``~`` / unknown ``$NAME`` is left alone
+    (an argument is not necessarily a path)."""
+    if text == "~" or text.startswith("~/"):
+        text = home + text[1:]
+    for tok, val in (("$APP_DATA", app_data_dir(home)),
+                     ("$DARWIN_USER_TEMP_DIR", _darwin_user_temp_dir()),
+                     ("$WORKSPACE", workspace), ("$HOME", home), ("$CWD", cwd)):
+        text = re.sub(re.escape(tok) + r"(?![A-Za-z0-9_])", lambda m, v=val: v, text)
+    return text
+
+
 def _expand_tokens(path: str, home: str, cwd: str, workspace: str, where: str) -> str:
     if path == "~" or path.startswith("~/"):
         path = home + path[1:]
+    if "$APP_DATA" in path:
+        path = re.sub(r"\$APP_DATA(?![A-Za-z0-9_])", lambda m: app_data_dir(home), path)
     if "$DARWIN_USER_TEMP_DIR" in path:
         path = re.sub(r"\$DARWIN_USER_TEMP_DIR(?![A-Za-z0-9_])",
                       lambda m: _darwin_user_temp_dir(), path)
@@ -511,7 +617,7 @@ def _expand_tokens(path: str, home: str, cwd: str, workspace: str, where: str) -
     if "$" in path.replace("$$", ""):
         m = re.search(r"\$\w+", path)
         raise PolicyError(f"{where}: unknown token {m.group(0) if m else '$'!r} in path {path!r}"
-                          " (known: ~ $HOME $WORKSPACE $CWD $DARWIN_USER_TEMP_DIR @PATH)")
+                          " (known: ~ $HOME $WORKSPACE $CWD $DARWIN_USER_TEMP_DIR $APP_DATA @PATH)")
     return path
 
 
@@ -628,6 +734,16 @@ def load_policy(source: Union[dict, str, os.PathLike], lookup: Lookup, *,
 
     env_set = {k: _expand_tokens(v, home, cwd, ws_path, f"env.set.{k}") if "$" in v or v.startswith("~") else v
                for k, v in L.env_set.items()}
+    sockets = tuple(dict.fromkeys(
+        _norm(_expand_tokens(v, home, cwd, ws_path, "unix_socket_bind")) for v in L.unix_socket_bind))
+    launch = None
+    if L.launch is not None:
+        if not L.launch.get("command"):
+            raise PolicyError(f"{name}: [launch] needs a 'command'")
+        launch = Launch(
+            command=_expand_text(L.launch["command"], home, cwd, ws_path),
+            args=tuple(_expand_text(a, home, cwd, ws_path) for a in L.launch.get("args", [])),
+            env={k: _expand_text(v, home, cwd, ws_path) for k, v in L.launch.get("env", {}).items()})
     return Policy(
         name=name,
         backend=L.backend or "auto",
@@ -641,6 +757,11 @@ def load_policy(source: Union[dict, str, os.PathLike], lookup: Lookup, *,
         unsets=tuple(unsets),
         platform=platform,
         inactive=tuple(L.inactive),
+        mach_register=tuple(L.mach_register),
+        unix_socket_bind=sockets,
+        seatbelt_features=tuple(L.seatbelt_features),
+        launch=launch,
+        app_data=app_data_dir(home, platform),
     )
 
 
@@ -837,4 +958,40 @@ def policy_hash(policy: Policy) -> str:
         "limits": dataclasses.asdict(policy.limits),
         "nested": policy.nested,
     }
+    # M7.5 fields join the hash only when set, so older policies keep their hash
+    if policy.mach_register:
+        doc["mach_register"] = sorted(policy.mach_register)
+    if policy.unix_socket_bind:
+        doc["unix_socket_bind"] = sorted(policy.unix_socket_bind)
+    if policy.seatbelt_features:
+        doc["seatbelt_features"] = sorted(policy.seatbelt_features)
+    if policy.launch is not None:
+        doc["launch"] = {"command": policy.launch.command, "args": list(policy.launch.args),
+                         "env": dict(sorted(policy.launch.env.items()))}
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def apply_launch(policy: Policy, extra: Iterable[str] = ()) -> tuple:
+    """``(policy, argv)`` for an app template (M7.5): ``argv`` is the launch
+    command + its args + ``extra`` (CLI args after ``--`` are APPENDED, they never
+    replace the app command) and the launch env is folded into ``policy.env.set``
+    so every backend applies it.  Raises PolicyError when there is no launch spec."""
+    if policy.launch is None:
+        raise PolicyError(f"template {policy.name!r} has no [launch] section")
+    env = EnvPolicy(policy.env.allow, {**policy.env.set, **policy.launch.env},
+                    policy.env.allow_secrets)
+    return dataclasses.replace(policy, env=env), policy.launch.argv(extra)
+
+
+def app_data_dirs(policy: Policy) -> list:
+    """Directories under ``$APP_DATA`` that the policy's non-glob rw rules grant
+    (the app root itself first): created 0700 before a real launch, never by
+    previews.  Empty when no rule lives under the app data root."""
+    root = policy.app_data
+    if not root:
+        return []
+    out = []
+    for r in _base_rules(policy):
+        if r.mode == "rw" and not r.path.startswith("@") and not _is_glob(r.path) and _under(r.path, root):
+            out.append(r.path)
+    return ([root] + out) if out else []

@@ -47,6 +47,7 @@ BACKEND_CAPS: dict = {
         "rlimits": False,
         "nested": False,
         "path_remap": False,
+        "mach": True,    # M7.5: mach_register / unix_socket_bind / seatbelt_features
     },
 }
 
@@ -65,7 +66,7 @@ class ExplainError(ValueError):
 @dataclass(frozen=True)
 class Issue:
     severity: str          # "error" (rule would be lost / unenforceable) or "warn"
-    code: str              # overlay | root | seccomp | rlimits
+    code: str              # overlay | root | seccomp | rlimits | mach | unix_socket | ...
     message: str
     rule: Optional[str] = None   # "MODE PATH" of the offending rule, if any
 
@@ -383,6 +384,20 @@ def check_backend(policy: P.Policy, backend_name: str) -> list:
                             f"{name} does not support net mode {policy.net.mode!r}"
                             + ("; srt only takes an explicit domain list (its schema rejects wildcards)"
                                if name == "srt" and policy.net.mode == "full" else "")))
+    # M7.5: Mach / unix-socket / GUI grants are SBPL-only; bwrap has no Mach and
+    # srt cannot express them, so honoring them is impossible there (error, not a silent drop)
+    if policy.mach_register and not caps.get("mach", False):
+        issues.append(Issue("error", "mach",
+                            f"mach_register = {list(policy.mach_register)} cannot be honored by {name} "
+                            "(Mach service registration is a macOS seatbelt feature; "
+                            "use the seatbelt backend)"))
+    if policy.unix_socket_bind and not caps.get("mach", False):
+        issues.append(Issue("error", "unix_socket",
+                            f"unix_socket_bind = {list(policy.unix_socket_bind)} cannot be honored by "
+                            f"{name} (seatbelt-only grant)"))
+    if policy.seatbelt_features and not caps.get("mach", False):
+        issues.append(Issue("warn", "seatbelt_features",
+                            f"seatbelt_features = {list(policy.seatbelt_features)} are ignored by {name}"))
     if policy.nested and not caps.get("nested", True):
         issues.append(Issue("warn", "nested",
                             f"nested = true is ignored by {name} "

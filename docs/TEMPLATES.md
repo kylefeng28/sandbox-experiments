@@ -52,6 +52,10 @@ timeout = "2h"
 | `[net]` | `mode = "none"` or `"full"`. `"proxy"` is reserved and rejected. |
 | `[env]` | `allow` (variables passed through), `set` (variables forced), `allow_secrets` (see below). |
 | `[limits]` | `memory`, `tasks`, `timeout` (`30s`, `10m`, `2h`). Enforced with `systemd-run --user` when available, otherwise a weaker `prlimit` fallback with a warning. |
+| `mach_register` | macOS seatbelt only: list of Mach service names the app may register *and* look up (see [App templates](#app-templates-macos)). Appended across `extends`. |
+| `unix_socket_bind` | macOS seatbelt only: list of directories where unix sockets may be bound and connected to. Tokens allowed. Appended across `extends`. |
+| `seatbelt_features` | macOS seatbelt only: opt-in blocks of Mach/IOKit/preference grants for GUI apps: `gpu`, `macos-gui`, `clipboard`, `launch-services`, `chromium`, `keychain`. Appended across `extends`. |
+| `[launch]` | App launch spec: `command`, `args`, and `[launch.env]`. `sb run -t NAME` with no command execs it. Any backend. |
 
 Unknown keys are errors, with a suggestion.
 
@@ -125,7 +129,11 @@ A typical use is a venv or build cache with absolute paths baked in: copy the tr
 |---|---|
 | `~`, `$HOME` | Your home directory |
 | `$CWD`, `$WORKSPACE` | The current directory / the workspace path |
+| `$DARWIN_USER_TEMP_DIR` | The macOS per-user temp dir (`confstr(_CS_DARWIN_USER_TEMP_DIR)`, resolved: `/private/var/folders/xx/yyy/T`, what `$TMPDIR` normally points at). On other systems a path that never exists, so rules using it should carry `platform = "darwin"`. `base-macos` grants it `rw`. |
+| `$APP_DATA` | Per-app private data root: `~/Library/Application Support/sb/apps` on macOS, `~/.local/share/sb/apps` elsewhere. Used by [app templates](#app-templates-macos) for isolated browser profiles. |
 | `@PATH` | Every directory in `$PATH` (symlink targets such as uv or mise installs are mounted too) |
+
+`$DARWIN_USER_TEMP_DIR` and `$APP_DATA` also work in `env.set`, `unix_socket_bind` and `[launch]` (`command`, `args`, `env`). In `[launch]` strings a leading `~/` and the tokens above are expanded; any other `$NAME` is left alone, since an argument is not necessarily a path. In `[[path]]` an unknown token is an error.
 
 Relative paths are rejected. `deny` rules may use globs such as `**/.env*`. They are expanded when the sandbox starts, so files created later aren't covered. That is another reason to review overlay changes.
 
@@ -170,6 +178,37 @@ platform = "darwin"
 
 On macOS, two things are not path rules and so live in the backend, not the templates: the directory-listing grants (`readdir` on `/`, ancestors of `$HOME`, `~/.config`, ...) and the Keychain IPC, which is granted when a rule opens `~/Library/Keychains` (see [`keychain`](#built-in-templates) and DESIGN §2).
 
+## App templates (macOS)
+
+An app template launches a GUI application (a browser) inside the seatbelt sandbox with an isolated profile. `sb run -t chrome` needs no command: it execs the `[launch]` command **directly**. Going through `open` would start the app via Launch Services, outside the sandbox.
+
+```toml
+extends = ["base-chromium"]
+mach_register = ["com.google.Chrome."]
+
+[launch]
+command = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+args = ["--no-sandbox", "--user-data-dir=$APP_DATA/chrome"]
+# [launch.env]                # variables set inside the sandbox
+# MOZ_DISABLE_CONTENT_SANDBOX = "1"
+
+[[path]]
+path = "$APP_DATA/chrome"
+mode = "rw"
+platform = "darwin"
+```
+
+- **`[launch]` merge.** Across `extends`, `command` and `args` are replaced by the later layer (an argument list only makes sense as a whole) and `env` is merged key by key.
+- **Extra arguments.** `sb run -t chrome -- --incognito` *appends* `--incognito` to `args`; it never replaces the command. `sb run -t chrome --no-launch -- sh` ignores `[launch]` and runs `sh` in the app's sandbox (handy for debugging denials).
+- **`$APP_DATA`.** Before a real launch sb creates the app data root and every directory below it that an `rw` rule grants, mode `0700`. `--dry-run` and `sb policy --show` create nothing.
+- **`mach_register`.** Emits `(allow mach-register mach-lookup ...)`. A name ending in `.` is a *prefix* (`(global-name-prefix "com.google.Chrome.")`, the bundle-id namespace: Chromium's rendezvous server and Crashpad register names such as `com.google.Chrome.MachPortRendezvousServer.<pid>`). Any other value is an *exact* `global-name`. (`com.google.Chrome.plist` is the preferences file, not a Mach name.)
+- **`unix_socket_bind`.** Emits `network-bind`/`network-inbound` and `network-outbound` for unix sockets below each directory. Chromium's ProcessSingleton binds `SingletonSocket` in the per-user temp dir; opt in with `unix_socket_bind = ["$DARWIN_USER_TEMP_DIR"]`.
+- **`seatbelt_features`.** Each feature is a block of grants ported from agent-safehouse, every grant with a `; why` comment in the profile. `macos-gui` pulls in `clipboard`, `chromium` pulls in `gpu` and `macos-gui`. `keychain` reuses the keychain IPC grants (also emitted automatically when a rule opens `~/Library/Keychains`). `launch-services` is never part of the browser templates: apps started through it run outside the sandbox.
+- **Other backends.** `bwrap` and `srt` cannot honor `mach_register` / `unix_socket_bind`: `sb policy --check` reports an error-severity issue (`mach` / `unix_socket`) and `build_command` refuses. `seatbelt_features` are ignored there with a warning (`seatbelt_features`). The fields must be set in the template that needs them; there is no `platform` filter on them, so put them in a macOS-only template.
+- **Instances and snapshots** carry the fields (`sb fork`/`rebase` diffs show them). The `$APP_DATA` directory preparation and the `[launch]` default command apply to `sb run` only (`sb launch NAME` still defaults to a shell).
+
+The browser templates are `chrome`, `brave`, `edge` and `firefox` (see the table below). They are ported from `experiments/appbox.py`, with one tightening: only the browser's own `Crashpad` / cache directories under `~/Library` are writable, not the whole `~/Library/Application Support/<vendor>` tree that may hold your real profile.
+
 ## Environment variables
 
 Only variables listed in `env.allow` are passed in. Even then, anything that looks like a secret (`AWS_*`, `*_TOKEN`, `*_SECRET`, `*_API_KEY`, `SSH_AUTH_SOCK`, ...) is dropped unless you also list it in `env.allow_secrets`. Values in `env.set` are always applied.
@@ -191,6 +230,10 @@ Only variables listed in `env.allow` are passed in. Even then, anything that loo
 | `ssh` | `~/.ssh/config`, `config.d`, `known_hosts`, `allowed_signers` and `/etc/ssh`, read-only; never private keys |
 | `keychain` | macOS only: read/write `~/Library/Keychains`. Opt-in, because the sandbox can then use the login keychain |
 | `claude-macos`, `codex-macos` | The agents on macOS: extend `claude` / `codex`, switch to `backend = "auto"`, add `base-macos`, `git`, `ssh` (and `keychain` for Claude), replace remaps and file overlays seatbelt cannot do, and use a `rw` workspace instead of an overlay (seatbelt has no overlays) |
+| `base-macos-gui` | macOS GUI apps: extends `base-macos` and `keychain`, `seatbelt_features = ["gpu", "macos-gui", "clipboard"]`, full network, `~/Downloads` rw, fonts and `/Applications` ro |
+| `base-chromium` | `base-macos-gui` plus the `chromium` feature and `unix_socket_bind` for the singleton socket |
+| `chrome`, `brave`, `edge` | Chromium browsers (macOS): `--no-sandbox --user-data-dir=$APP_DATA/<name>` (the outer seatbelt replaces Chromium's own sandbox), bundle `mach_register` prefix, app bundle ro. `sb run -t chrome` |
+| `firefox` | Firefox (macOS): `-no-remote -profile $APP_DATA/firefox`, `MOZ_DISABLE_*_SANDBOX=1`, `org.mozilla.machname.` Mach prefix |
 | `lang-python`, `lang-node`, `lang-rust` | Toolchains and caches (macOS adds `~/Library/Caches/...`, `~/Library/Python`, Command Line Tools) |
 | `my-sandbox` | Example: trusted harness with an overlay workspace |
 

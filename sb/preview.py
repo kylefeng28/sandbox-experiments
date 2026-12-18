@@ -174,6 +174,8 @@ def preview_policy(policy: P.Policy, backend, *, ctx: Optional[LaunchContext] = 
                    }.get(backend, BwrapBackend)()
     env = dict(os.environ if env is None else env)
     ctx = dataclasses.replace(ctx or placeholder_ctx(policy), preview=True)
+    if not cmd and policy.launch is not None:
+        policy, cmd = P.apply_launch(policy)   # M7.5 app template: show the launch command
     cmd = list(cmd or ["bash"])
     notes = [HOST_NOTE]
     fixed = _fixed_env(policy, ctx)

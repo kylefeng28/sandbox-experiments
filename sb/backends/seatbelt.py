@@ -47,6 +47,13 @@ agent-safehouse defaults; every grant carries a ``; why`` comment in the profile
   ``file-read-metadata`` allow therefore never collide with the ``file-read*``
   ro/rw/deny path rules.
 
+App support (M7.5), all opt-in per policy: ``mach_register`` (Mach names the app
+may register + look up; ``"p."`` is a prefix, anything else an exact name),
+``unix_socket_bind`` (directories where unix sockets may be bound/connected,
+Chromium's SingletonSocket) and ``seatbelt_features`` (``gpu``, ``macos-gui``,
+``clipboard``, ``launch-services``, ``chromium``, ``keychain``: the Mach / IOKit /
+preference grants a GUI app needs, ported from agent-safehouse, see ``_FEATURES``).
+
 Every profile is persisted for debugging (:func:`profiles_dir`,
 :func:`save_profile`): ``$XDG_DATA_HOME/sb/profiles/<label>-<time>-<hash>.sb``,
 a ``latest.sb`` symlink, the newest ``KEEP_PROFILES`` kept.  ``sandbox-exec``
@@ -186,6 +193,176 @@ _KEYCHAIN_MACH = ("com.apple.SecurityServer", "com.apple.security.agent",
                   "com.apple.system.opendirectoryd.membership",   # group membership for ACL checks
                   "com.apple.trustd", "com.apple.ocspd", "com.apple.xpcd")
 _KEYCHAIN_RO = ("/private/var/db/mds", "/private/var/protected/trustd")
+
+# ``seatbelt_features`` (M7.5): opt-in grants a GUI app needs, ported from
+# agent-safehouse's profiles (gpu / macos-gui / clipboard / launch-services /
+# chromium-*).  Each feature is a tuple of (kind, value, why); the why is
+# copied into the profile as a comment.  Kinds:
+#   mach          exact Mach service the app may look up
+#   mach-prefix   Mach name prefix the app may look up
+#   mach-reg      exact Mach name the app may register AND look up
+#   mach-reg-prefix  Mach name prefix the app may register AND look up
+#   mach-local    per-process (local) Mach port the app may register
+#   iokit         IOKit user-client class the app may open
+#   home-read     $HOME-relative file readable (literal)
+#   home-read-sub $HOME-relative tree readable (subpath)
+#   home-rw-sub   $HOME-relative tree readable + writable (subpath)
+#   home-meta     $HOME-relative path whose metadata (stat) is readable
+#   read          absolute path readable (literal)
+#   meta          absolute path whose metadata is readable (literal)
+#   pref          preference domain readable (user-preference-read)
+#   fsctl         HFS fsctl command (_IO "h" N) the app may issue
+#   extension     sandbox extension class the app may issue (file-issue-extension)
+_FEATURE_REQUIRES = {"macos-gui": ("clipboard",), "chromium": ("gpu", "macos-gui")}
+_FEATURES = {
+    "gpu": (
+        ("mach", "com.apple.MTLCompilerService", "Metal shader compilation service (GPU process)"),
+        ("mach", "com.apple.SafariPlatformSupport.Helper", "WebKit/Chromium platform support helper"),
+        ("iokit", "IOSurfaceRootUserClient", "IOSurface: shared GPU surface buffers"),
+        ("iokit", "AGXDeviceUserClient", "Apple GPU (AGX) device client: GPU process startup, Metal"),
+        ("iokit", "AppleParavirtDeviceUserClient", "paravirtualized GPU inside a macOS VM (CI runners)"),
+        ("meta", "/private/var/db/.AppleSetupDone", "GPU helpers probe whether setup finished"),
+    ),
+    "clipboard": (
+        ("mach", "com.apple.pasteboard.1", "pasteboard service: copy / paste"),
+        ("mach", "com.apple.lsd.mapdb", "Launch Services type lookups used by the pasteboard"),
+        ("mach", "com.apple.lsd.modifydb", "Launch Services writeable db (needed even for read-only use)"),
+    ),
+    "macos-gui": (
+        # fonts / rendering / window management
+        ("mach", "com.apple.fonts", "font service"),
+        ("mach", "com.apple.FontObjectsServer", "font object server"),
+        ("mach", "com.apple.CARenderServer", "Core Animation render server: every window draws through it"),
+        ("mach", "com.apple.windowserver.active", "WindowServer: create windows, receive events"),
+        ("mach", "com.apple.windowmanager.server", "window manager (Stage Manager, tiling)"),
+        ("mach", "com.apple.window_proxies", "window proxy icons"),
+        ("mach", "com.apple.dock.server", "Dock: bouncing icon, minimize, app switching"),
+        ("mach", "com.apple.dock.fullscreen", "full-screen transitions"),
+        # TCC / security
+        ("mach", "com.apple.tccd", "TCC: permission checks (camera/mic/files prompts)"),
+        ("mach", "com.apple.tccd.system", "system-wide TCC daemon"),
+        ("mach", "com.apple.universalaccessAuthWarn", "accessibility authorization warning"),
+        # Launch Services / Core Services / icons
+        ("mach", "com.apple.lsd.mapdb", "Launch Services type to app database"),
+        ("mach", "com.apple.lsd.modifydb", "Launch Services writeable database"),
+        ("mach", "com.apple.lsd.advertisingidentifiers", "Launch Services probe at AppKit startup"),
+        ("mach", "com.apple.iconservices", "icon resolution"),
+        ("mach", "com.apple.coreservices.appleevents", "Apple Events IPC (AppKit registers for it)"),
+        ("mach", "com.apple.coreservices.sharedfilelistd.xpc", "recent items / sidebar file lists"),
+        ("mach", "com.apple.coreservices.quarantine-resolver", "Gatekeeper quarantine checks on downloaded files"),
+        # HI services / input / accessibility
+        ("mach", "com.apple.hiservices-xpcservice", "HIServices (accessibility, cursor)"),
+        ("mach", "com.apple.iohideventsystem", "HID event system: keyboard and mouse input"),
+        ("mach", "com.apple.tsm.uiserver", "text services manager UI (input methods)"),
+        ("mach", "com.apple.touchbarserver.mig", "Touch Bar server probe"),
+        ("mach", "com.apple.accessibility.voices", "accessibility voices"),
+        ("mach", "com.apple.backboard.hid-services.xpc", "HID services (BackBoard)"),
+        ("mach", "com.apple.backboard.BKSEndpointProviderService", "BackBoard endpoint provider"),
+        ("mach", "com.apple.TextInputUI.xpc.CursorUIViewService", "text cursor UI service"),
+        ("mach", "com.apple.inputmethodkit.launchagent", "input method kit agent"),
+        ("mach", "com.apple.inputmethodkit.launcher", "input method kit launcher"),
+        ("mach", "com.apple.inputmethodkit.getxpcendpoint", "input method kit endpoint lookup"),
+        # AppKit / UI framework services
+        ("mach", "com.apple.ViewBridgeAuxiliary", "ViewBridge: out-of-process remote views (panels, pickers)"),
+        ("mach", "com.apple.appkit.restoration_storage", "AppKit window state restoration"),
+        ("mach", "com.apple.appkit.xpc.openAndSavePanelService", "Open/Save panels (file chooser, downloads)"),
+        ("mach", "com.apple.backgroundtaskmanagementagent", "background task management probe"),
+        ("mach", "com.apple.pbs.fetch_services", "Services menu (pbs)"),
+        ("mach", "com.apple.powerlog.plxpclogger.xpc", "power logging client"),
+        ("mach", "com.apple.FileCoordination", "NSFileCoordinator (document access)"),
+        ("mach", "com.apple.security.syspolicy", "Gatekeeper / syspolicy queries"),
+        ("mach", "com.apple.security.syspolicy.exec", "syspolicy exec assessment"),
+        ("mach", "com.apple.uiintelligencesupport.agent", "UI intelligence support probe"),
+        ("mach", "com.apple.controlcenter.statusitems", "menu bar status items"),
+        ("mach", "com.apple.sidecar-relay", "Sidecar / AirPlay display menu probing in AppKit"),
+        ("mach", "com.apple.storekitagent", "StoreKit agent probe"),
+        ("mach", "com.apple.scopedbookmarksagent.xpc", "security-scoped bookmarks"),
+        # XPC / directory / system services
+        ("mach", "com.apple.xpc.smd", "XPC service management"),
+        ("mach", "com.apple.bsd.dirhelper", "per-user temp / cache dir helper"),
+        ("mach", "com.apple.system.opendirectoryd.membership", "group membership checks"),
+        ("mach", "com.apple.logd.events", "unified logging event stream"),
+        ("mach", "com.apple.usymptomsd", "network symptoms (Wi-Fi quality) reporting"),
+        ("mach", "com.apple.spotlight.IndexAgent", "Spotlight index agent probe"),
+        ("mach", "com.apple.CoreLocation.agent", "location services agent (CoreLocation init)"),
+        ("mach", "com.apple.locationd.desktop.registration", "locationd client registration"),
+        ("mach", "com.apple.usernotifications.listener", "user notifications (web notifications)"),
+        ("mach", "com.apple.audio.SystemSoundServer-OSX", "system sounds"),
+        ("mach", "com.apple.audio.audiohald", "CoreAudio HAL: audio playback"),
+        ("mach", "com.apple.PowerManagement.control", "power assertions (keep the display awake during video)"),
+        ("mach", "com.apple.cmio.registerassistantservice.system-extensions", "CoreMediaIO device registration probe"),
+        ("mach", "mul-xpc (Apple)_OpenStep", "spell checking"),
+        ("mach", "com.apple.naturallanguaged", "natural language / spelling services"),
+        ("mach", "com.apple.inputanalyticsd", "input analytics client"),
+        ("mach", "com.apple.backupd.sandbox.xpc", "backupd sandbox helper probe"),
+        ("mach", "com.apple.AppSSO.service-xpc", "Apple SSO extension probe"),
+        ("mach", "com.apple.siri.VoiceShortcuts.xpc", "Siri shortcuts probe"),
+        ("mach", "com.apple.proactive.app-client.donation", "Siri suggestions donation probe"),
+        ("mach-prefix", "com.apple.distributed_notifications@", "distributed notifications (per-user suffix varies)"),
+        ("mach-local", "com.apple.axserver", "accessibility server port (per process)"),
+        ("mach-local", "com.apple.tsm.portname", "text services manager port (per process)"),
+        ("mach-local", "com.apple.coredrag", "drag and drop port (per process)"),
+        ("iokit", "RootDomainUserClient", "power management (sleep assertions while playing video)"),
+        ("iokit", "IOHIDParamUserClient", "HID parameters (keyboard repeat, pointer speed)"),
+        ("iokit", "AppleNVMeEANUC", "storage probe made by AppKit file panels"),
+        ("fsctl", "47", "HFSIOC_SET_HOTFILE_STATE is probed during desktop file flows"),
+        ("pref", "com.apple.hitoolbox", "HIToolbox preferences"),
+        ("read", "/private/etc", "AppKit lists /etc during startup"),
+        ("read", "/private/var/db/eligibilityd/eligibility.plist", "feature eligibility flags"),
+        ("read", "/private/var/db/nsurlstoraged/dafsaData.bin", "public-suffix data used by URL loading"),
+        ("read", "/Library/Preferences/com.apple.HIToolbox.plist", "system HIToolbox preferences"),
+        ("meta", "/private/var/db", "directory probe during AppKit startup"),
+        ("meta", "/Volumes", "mounted volumes listing for file panels"),
+        ("home-read", "Library/Preferences/com.apple.universalaccess.plist", "accessibility prefs"),
+        ("home-read", "Library/Preferences/com.apple.Accessibility.plist", "accessibility prefs"),
+        ("home-read", "Library/Preferences/com.apple.CoreGraphics.plist", "CoreGraphics prefs"),
+        ("home-read", "Library/Preferences/com.apple.symbolichotkeys.plist", "system keyboard shortcuts"),
+        ("home-read", "Library/Preferences/com.apple.ServicesMenu.Services.plist", "Services menu prefs"),
+        ("home-read", "Library/Preferences/com.apple.speech.recognition.AppleSpeechRecognition.prefs.plist", "speech prefs"),
+        ("home-read", "Library/Preferences/com.apple.SpeakSelection.plist", "speak-selection prefs"),
+        ("home-read", "Library/Preferences/com.apple.assistant.support.plist", "Siri prefs"),
+        ("home-read", "Library/Preferences/com.apple.assistant.backedup.plist", "Siri prefs"),
+        ("home-read", "Library/Preferences/pbs.plist", "pasteboard server (Services) prefs"),
+        ("home-read", "Library/Preferences/com.apple.HIToolbox.plist", "keyboard layout / input source prefs"),
+        ("home-read-sub", "Library/Preferences/com.apple.LaunchServices", "default-app overrides"),
+        ("home-read-sub", "Library/Application Support/CrashReporter", "crash reporter state probed at startup"),
+        ("home-read-sub", "Library/Spelling", "user spelling dictionaries"),
+        ("home-read", "Library/Keyboard Layouts", "custom keyboard layouts"),
+        ("home-read", "Library/Input Methods", "installed input methods"),
+        ("home-rw-sub", "Library/Accessibility", "accessibility state the toolkit writes"),
+        ("home-meta", "Desktop", "file panels stat the standard folders"),
+        ("home-meta", "Documents", "file panels stat the standard folders"),
+        ("home-meta", "Downloads", "file panels stat the standard folders"),
+        ("home-meta", "Library", "AppKit probes ~/Library"),
+        ("home-meta", "Library/Application Support", "AppKit probes ~/Library/Application Support"),
+        ("home-meta", "Library/Caches", "AppKit probes ~/Library/Caches"),
+        ("home-meta", "Library/Logs", "AppKit probes ~/Library/Logs"),
+        ("home-meta", "Library/Containers", "AppKit probes sandbox containers"),
+        ("home-meta", "Library/CloudStorage", "file panels probe cloud storage roots"),
+        ("home-meta", "Library/Spelling", "spell checker probe"),
+        ("home-meta", ".Trash", "file panels probe the Trash"),
+    ),
+    "chromium": (
+        ("mach-reg-prefix", "org.chromium.crashpad.child_port_handshake.", "Crashpad: child process handshake with the crash handler"),
+        ("mach-reg-prefix", "org.chromium.Chromium.MachPortRendezvousServer.", "Chromium child processes get their Mach ports from the browser"),
+        ("mach", "com.apple.system.opendirectoryd.api", "user/group lookups (Chromium)"),
+        ("mach", "com.apple.ctkd.token-client", "CryptoTokenKit: smart card / token probe"),
+        ("read", "/Applications", "full browser launches resolve their bundle via /Applications"),
+        ("read", "/System", "bundle/framework resolution aliases"),
+        ("read", "/System/Volumes", "bundle/framework resolution aliases (firmlinks)"),
+        ("read", "/System/Volumes/Data", "bundle/framework resolution aliases (firmlinks)"),
+        ("read", "/Library", "headed Chromium probes the Library root during desktop bootstrap"),
+    ),
+    "launch-services": (
+        # WARNING: apps started through Launch Services run OUTSIDE this sandbox
+        ("mach", "com.apple.lsd.mapdb", "type to app mapping database (`open`, link handlers)"),
+        ("mach", "com.apple.lsd.modifydb", "writeable mapping db (needed even by read-only `open`)"),
+        ("mach", "com.apple.coreservices.quarantine-resolver", "Gatekeeper quarantine check before launching an app"),
+        ("extension", "com.apple.app-sandbox.read", "hand read access for a path to the app that `open` starts"),
+        ("extension", "com.apple.app-sandbox.read-write", "hand read-write access for a path to the app that `open` starts"),
+        ("lsopen", "", "the Launch Services open action itself (ESCAPES the sandbox: opened apps run unsandboxed)"),
+    ),
+}
 
 # Persisted profiles (M7.4): the newest KEEP_PROFILES files are kept.
 KEEP_PROFILES = 20
@@ -445,6 +622,86 @@ class SeatbeltBackend(Backend):
               '    (ipc-posix-name "com.apple.AppleDatabaseChanged"))   ; keychain change notifications', ""]
         return L
 
+    @staticmethod
+    def _feature_closure(names: Sequence[str]) -> list:
+        """``names`` plus the features they require (e.g. macos-gui -> clipboard), in order."""
+        out: list = []
+
+        def add(n):
+            for dep in _FEATURE_REQUIRES.get(n, ()):
+                add(dep)
+            if n not in out:
+                out.append(n)
+        for n in names:
+            add(n)
+        return out
+
+    def _feature_lines(self, name: str, home: str) -> list:
+        """SBPL for one ``seatbelt_features`` entry (see ``_FEATURES``); every
+        grant keeps its ``; why``.  ``keychain`` reuses :meth:`_keychain_lines`."""
+        if name == "keychain":
+            return ["; seatbelt_features: keychain"] + self._keychain_lines()
+        homes = list(dict.fromkeys([home, os.path.realpath(home)]))
+        by_kind: dict = {}
+        for kind, val, why in _FEATURES[name]:
+            by_kind.setdefault(kind, []).append((val, why))
+        L = [f"; seatbelt_features: {name}"]
+
+        def block(op: str, kind: str, fmt):
+            """one ``(allow OP ...)`` form with a filter line per grant"""
+            items = by_kind.get(kind, [])
+            if items:
+                L.append(f"(allow {op}")
+                for val, why in items:
+                    L.extend(f"    {f}   ; {why}" for f in fmt(val))
+                L.append(")")
+        block("mach-lookup", "mach", lambda v: [f"(global-name {_q(v)})"])
+        block("mach-lookup", "mach-prefix", lambda v: [f"(global-name-prefix {_q(v)})"])
+        block("mach-register mach-lookup", "mach-reg", lambda v: [f"(global-name {_q(v)})"])
+        block("mach-register mach-lookup", "mach-reg-prefix", lambda v: [f"(global-name-prefix {_q(v)})"])
+        block("mach-register", "mach-local", lambda v: [f"(local-name {_q(v)})"])
+        block("iokit-open", "iokit", lambda v: [f"(iokit-user-client-class {_q(v)})"])
+        block("user-preference-read", "pref", lambda v: [f"(preference-domain {_q(v)})"])
+        block("system-fsctl", "fsctl", lambda v: [f'(fsctl-command (_IO "h" {v}))'])
+        block("file-issue-extension", "extension", lambda v: [f"(extension-class {_q(v)})"])
+        if by_kind.get("lsopen"):
+            L += [f"(allow lsopen)   ; {by_kind['lsopen'][0][1]}"]
+        block("file-read*", "read", lambda v: [f"(literal {_q(v)})"])
+        block("file-read-metadata", "meta", lambda v: [f"(literal {_q(v)})"])
+        block("file-read*", "home-read", lambda v: [f"(literal {_q(h + '/' + v)})" for h in homes])
+        block("file-read*", "home-read-sub", lambda v: [f"(subpath {_q(h + '/' + v)})" for h in homes])
+        block("file-read* file-write*", "home-rw-sub", lambda v: [f"(subpath {_q(h + '/' + v)})" for h in homes])
+        block("file-read-metadata", "home-meta", lambda v: [f"(literal {_q(h + '/' + v)})" for h in homes])
+        L.append("")
+        return L
+
+    @staticmethod
+    def _mach_register_lines(names: Sequence[str]) -> list:
+        """``mach_register``: a name ending in ``.`` is a bundle-id style PREFIX
+        (``(global-name-prefix ...)``), anything else an exact ``(global-name ...)``.
+        Registering is allowed together with looking the name up (Chromium's
+        rendezvous server, Gecko's ``org.mozilla.machname.<id>`` check-in)."""
+        L = ["; mach_register: Mach names the app may register and look up (prefix when it ends in '.')",
+             "(allow mach-register mach-lookup"]
+        for n in names:
+            if n.endswith("."):
+                L.append(f"    (global-name-prefix {_q(n)})   ; every name starting with {n}")
+            else:
+                L.append(f"    (global-name {_q(n)})   ; exactly {n}")
+        return L + [")", ""]
+
+    def _unix_socket_lines(self, dirs: Sequence[str]) -> list:
+        """``unix_socket_bind``: unix sockets inside these directories may be
+        bound / listened on / connected to (Chromium's ProcessSingleton keeps a
+        ``SingletonSocket`` in the per-user temp dir).  Path rules are not
+        enough: socket creation is a ``network-bind`` operation."""
+        L = ["; unix_socket_bind: unix domain sockets below these directories may be bound and connected"]
+        for d in dirs:
+            for p in dict.fromkeys([d, os.path.realpath(d)]):
+                L += [f"(allow network-bind network-inbound (local unix-socket (subpath {_q(p)})))   ; create + listen",
+                      f"(allow network-outbound (remote unix-socket (subpath {_q(p)})))   ; connect to an existing socket"]
+        return L + [""]
+
     def _base_lines(self, policy: Policy, env: Mapping[str, str], home: str,
                     ctx: LaunchContext) -> list:
         """Everything before the path rules: process/ipc/mach basics, read-only
@@ -502,8 +759,16 @@ class SeatbeltBackend(Backend):
         home = home or env.get("HOME") or os.path.expanduser("~")
         L: list = ["(version 1)", "(deny default)", ""]
         L += self._base_lines(policy, env, home, ctx)
-        if self._wants_keychain(policy, home):
+        feats = self._feature_closure(policy.seatbelt_features)
+        if "keychain" in feats or self._wants_keychain(policy, home):
             L += self._keychain_lines()
+        for f in feats:
+            if f != "keychain":   # keychain was emitted just above (also when a rule opens ~/Library/Keychains)
+                L += self._feature_lines(f, home)
+        if policy.mach_register:
+            L += self._mach_register_lines(policy.mach_register)
+        if policy.unix_socket_bind:
+            L += self._unix_socket_lines(policy.unix_socket_bind)
         listing_at = len(L)   # the listing grants go here once all extra dirs are known
         L += ["; private per-run temp dir ($TMPDIR); /tmp itself is not granted",
               "(allow file-read* file-write*"]
