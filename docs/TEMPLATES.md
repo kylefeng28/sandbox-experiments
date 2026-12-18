@@ -130,7 +130,7 @@ A typical use is a venv or build cache with absolute paths baked in: copy the tr
 | `~`, `$HOME` | Your home directory |
 | `$CWD`, `$WORKSPACE` | The current directory / the workspace path |
 | `$DARWIN_USER_TEMP_DIR` | The macOS per-user temp dir (`confstr(_CS_DARWIN_USER_TEMP_DIR)`, resolved: `/private/var/folders/xx/yyy/T`, what `$TMPDIR` normally points at). On other systems a path that never exists, so rules using it should carry `platform = "darwin"`. `base-macos` grants it `rw`. |
-| `$APP_DATA` | Per-app private data root: `~/Library/Application Support/sb/apps` on macOS, `~/.local/share/sb/apps` elsewhere. Used by [app templates](#app-templates-macos) for isolated browser profiles. |
+| `$APP_DATA` | Per-app private data root: `<data root>/apps`: `$XDG_DATA_HOME/sb/apps` when set, else `~/Library/Application Support/sb/apps` on macOS, `~/.local/share/sb/apps` elsewhere. Used by [app templates](#app-templates-macos) for isolated browser profiles. |
 | `@PATH` | Every directory in `$PATH` (symlink targets such as uv or mise installs are mounted too) |
 
 `$DARWIN_USER_TEMP_DIR` and `$APP_DATA` also work in `env.set`, `unix_socket_bind` and `[launch]` (`command`, `args`, `env`). In `[launch]` strings a leading `~/` and the tokens above are expanded; any other `$NAME` is left alone, since an argument is not necessarily a path. In `[[path]]` an unknown token is an error.

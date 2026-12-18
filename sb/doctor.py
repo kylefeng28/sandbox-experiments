@@ -150,6 +150,15 @@ def run_checks(pr: Optional[Probes] = None) -> list:
         n = len(list(pd.glob("*.sb"))) - (1 if (pd / "latest.sb").is_symlink() else 0) if pd.is_dir() else 0
         add("seatbelt-profiles", OK, f"{pd} ({n} saved; latest.sb -> newest)")
 
+    # data root (instances/, profiles/, apps/); see sb.paths for the macOS legacy fallback
+    from sb import paths
+    old = paths.legacy_instances_dir()
+    if old is not None:
+        add("data-dir", WARN, f"{paths.data_home()} (instances still read from legacy {old}; "
+                              f"migrate: mv '{old}' '{paths.data_home()}/')")
+    else:
+        add("data-dir", OK, str(paths.data_home()))
+
     for tool, why in (("srt", "srt backend"), ("strace", "`sb learn`")):
         p = pr.which(tool)
         add(tool, OK if p else WARN, p or f"not found ({why} unavailable)")

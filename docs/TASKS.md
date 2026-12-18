@@ -8,7 +8,7 @@ Tracking doc for subagents. See [`DESIGN.md`](DESIGN.md) for the full design.
 - Each task has an ID, an owner area (the files it may touch), and acceptance criteria. Stay in your owner area to avoid merge conflicts between parallel agents.
 - Python 3.11+, stdlib only. Run tests with `uv run python -m unittest discover -s tests` (or `python3 -m unittest`).
 - Integration tests must skip cleanly when `bwrap` or unprivileged userns is unavailable.
-- Never delete or overwrite anything outside the repo and `$TMPDIR`. Tests use temp dirs and set `XDG_DATA_HOME` and `XDG_CONFIG_HOME` to them.
+- Never delete or overwrite anything outside the repo and `$TMPDIR`. Tests use temp dirs and set `XDG_DATA_HOME` and `XDG_CONFIG_HOME` to them. The data root (`sb/paths.py`: `$XDG_DATA_HOME/sb`, else `~/Library/Application Support/sb` on macOS, `~/.local/share/sb` on Linux) holds `instances/`, `profiles/` and `apps/`; on macOS a legacy `~/.local/share/sb/instances` is still used (with a stderr notice) until moved by hand.
 
 ## M0: Skeleton, policy engine, bwrap `run`
 
@@ -101,7 +101,7 @@ Semantics are specified in DESIGN §13 (file-kind table, base-stability and gc c
 
 | ID | Status | Task | Owner files | Acceptance |
 |---|---|---|---|---|
-| M7.4 | [x] | Seatbelt base profile ported from agent-safehouse (system subset, `/dev`, mach, same-sandbox signals, every grant commented); directory-listing `literal` grants on `/`, `$HOME` ancestors, `$HOME`, `~/.config`, `~/.cache`, and workspace ancestors (no walking or hiding of `$HOME`; replaces the reverted M7.3); keychain IPC when a rule opens `~/Library/Keychains`. Per-entry `platform = ...` on `[[path]]` (merge/unset/explain/preview/snapshot aware). New `base-macos`, `ssh`, `keychain`, `claude-macos`, `codex-macos`; darwin rules in `git`, `lang-*`, `codex`. Generated profiles persisted to `$XDG_DATA_HOME/sb/profiles/` (`latest.sb`, newest 20 kept, `-v`, `sb doctor`); previews write nothing. | `sb/backends/seatbelt.py`, `sb/policy.py`, `sb/explain.py`, `sb/preview.py`, `sb/doctor.py`, `sb/cli.py` (`-v` only), `sb/templates/*.toml`, `tests/test_seatbelt_defaults.py` | `ls /` and `ls ~` work but `cat ~/unlisted` fails; `~/.config` lists but `~/.config/secret` is unreadable; git/ssh paths per template; every cwd ancestor is listable; profile persisted and pruned; dry-run writes nothing. |
+| M7.4 | [x] | Seatbelt base profile ported from agent-safehouse (system subset, `/dev`, mach, same-sandbox signals, every grant commented); directory-listing `literal` grants on `/`, `$HOME` ancestors, `$HOME`, `~/.config`, `~/.cache`, and workspace ancestors (no walking or hiding of `$HOME`; replaces the reverted M7.3); keychain IPC when a rule opens `~/Library/Keychains`. Per-entry `platform = ...` on `[[path]]` (merge/unset/explain/preview/snapshot aware). New `base-macos`, `ssh`, `keychain`, `claude-macos`, `codex-macos`; darwin rules in `git`, `lang-*`, `codex`. Generated profiles persisted to `<data root>/profiles/` (`latest.sb`, newest 20 kept, `-v`, `sb doctor`); previews write nothing. | `sb/backends/seatbelt.py`, `sb/policy.py`, `sb/explain.py`, `sb/preview.py`, `sb/doctor.py`, `sb/cli.py` (`-v` only), `sb/templates/*.toml`, `tests/test_seatbelt_defaults.py` | `ls /` and `ls ~` work but `cat ~/unlisted` fails; `~/.config` lists but `~/.config/secret` is unreadable; git/ssh paths per template; every cwd ancestor is listable; profile persisted and pruned; dry-run writes nothing. |
 
 ### M7.5: GUI app templates (browsers)
 

@@ -186,6 +186,8 @@ class PolicyParse(unittest.TestCase):
         self.assertEqual(pol.launch.args[3], "/h/notpath")   # a leading ~/ is expanded, like in paths
         self.assertEqual(pol.launch.env, {"E": root + "/e"})
         self.assertEqual(P.app_data_dir("/h", "linux"), "/h/.local/share/sb/apps")
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": "/x"}):   # an explicit XDG_DATA_HOME wins
+            self.assertEqual(P.app_data_dir("/h", "darwin"), "/x/sb/apps")
 
     def test_apply_launch(self):
         pol = load({"name": "t", "env": {"set": {"X": "1"}},
@@ -261,6 +263,10 @@ class AppTemplates(unittest.TestCase):
     def setUp(self):
         self.home = os.path.realpath(tempfile.mkdtemp(prefix="sbapp-"))
         self.addCleanup(shutil.rmtree, self.home, True)
+        # the data root follows XDG_DATA_HOME (what run_cli sets too): never the real ~/Library
+        p = mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.join(self.home, "xdg")})
+        p.start()
+        self.addCleanup(p.stop)
 
     def test_templates_load(self):
         want = {"chrome": ("com.google.Chrome.", "--user-data-dir="),
@@ -275,7 +281,7 @@ class AppTemplates(unittest.TestCase):
                 self.assertEqual(pol.backend, "auto")
                 self.assertEqual(pol.net.mode, "full")
                 self.assertTrue(pol.launch.command.startswith("/Applications/"))
-                self.assertIn(os.path.join(self.home, "Library/Application Support/sb/apps"),
+                self.assertIn(os.path.join(self.home, "xdg/sb/apps"),
                               " ".join(pol.launch.args))
                 self.assertIn("gpu", pol.seatbelt_features)
                 self.assertTrue(any(r.path.startswith(pol.app_data) and r.mode == "rw" for r in pol.rules))
@@ -300,7 +306,7 @@ class AppTemplates(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'", r.stdout)
         self.assertIn("--no-sandbox", r.stdout)
-        self.assertIn(f"--user-data-dir={self.home}/Library/Application Support/sb/apps/chrome", r.stdout)
+        self.assertIn(f"--user-data-dir={self.home}/xdg/sb/apps/chrome", r.stdout)
         self.assertTrue(r.stdout.rstrip().endswith("--incognito"))   # trailing args appended
         self.assertIn('(global-name-prefix "com.google.Chrome.")', r.stdout)
         r2 = self.run_cli(["policy", "-t", "firefox", "--show", "seatbelt"])
@@ -326,7 +332,7 @@ class AppTemplates(unittest.TestCase):
     def test_prepare_app_data_creates_0700(self):
         pol = templates.load("chrome", home=self.home)
         made = runner.prepare_app_data(pol)
-        chrome = os.path.join(self.home, "Library/Application Support/sb/apps/chrome")
+        chrome = os.path.join(self.home, "xdg/sb/apps/chrome")
         self.assertIn(chrome, made)
         self.assertEqual(stat.S_IMODE(os.stat(chrome).st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(os.stat(pol.app_data).st_mode), 0o700)

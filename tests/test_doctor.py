@@ -25,6 +25,19 @@ def status(checks):
 
 
 class DoctorTest(unittest.TestCase):
+    def setUp(self):
+        # never look at the real data root (a legacy ~/.local/share/sb makes data-dir WARN on macOS)
+        import shutil, tempfile
+        d = tempfile.mkdtemp(prefix="sbdoc-")
+        self.addCleanup(shutil.rmtree, d, True)
+        p = mock.patch.dict("os.environ", {"XDG_DATA_HOME": d})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_data_dir_reported(self):
+        s = status(doctor.run_checks(probes()))
+        self.assertEqual(s["data-dir"], OK)
+
     def test_all_ok(self):
         s = status(doctor.run_checks(probes()))
         self.assertNotIn(FAIL, s.values())

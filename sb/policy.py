@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, NamedTuple, Optional, Union
 
+from sb import paths
 
 TEMPORARY_MODE = {"overlay": "tmp-overlay", "file-overlay": "tmp-file-overlay"}
 OVERLAY_MODES = (*TEMPORARY_MODE, *TEMPORARY_MODE.values())
@@ -585,10 +586,9 @@ def _darwin_user_temp_dir() -> str:
 def app_data_dir(home: str, platform: Optional[str] = None) -> str:
     """What ``$APP_DATA`` expands to (M7.5): the per-app private data root that
     app templates (browsers) keep their isolated profiles under.  macOS:
-    ``~/Library/Application Support/sb/apps``; elsewhere ``~/.local/share/sb/apps``."""
-    if (platform or current_platform()) == "darwin":
-        return os.path.join(home, "Library", "Application Support", "sb", "apps")
-    return os.path.join(home, ".local", "share", "sb", "apps")
+    ``<data root>/apps`` (see :mod:`sb.paths`: ``$XDG_DATA_HOME/sb/apps`` when set,
+    else ``~/Library/Application Support/sb/apps`` on macOS, ``~/.local/share/sb/apps``)."""
+    return str(paths.apps_dir(home, platform or current_platform()))
 
 
 def _expand_text(text: str, home: str, cwd: str, workspace: str) -> str:

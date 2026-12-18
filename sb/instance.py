@@ -1,6 +1,7 @@
 """Instance store (DESIGN §4 layout, §7 dynamic capabilities).
 
-Layout, under ``$XDG_DATA_HOME/sb/instances/<name>`` (default ``~/.local/share``)::
+Layout, under ``<data root>/instances/<name>`` (see :mod:`sb.paths`: ``$XDG_DATA_HOME/sb``, else
+``~/Library/Application Support/sb`` on macOS, ``~/.local/share/sb`` elsewhere)::
 
     instance.toml    resolved-template snapshot
     overrides.toml   dynamic edits, applied on top of the snapshot
@@ -42,6 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from sb import paths
 from sb import policy as P
 from sb import templates, tomlw
 from sb.backends.base import rule_id
@@ -64,11 +66,13 @@ def _check_name(name: str) -> None:
 
 
 def data_home() -> Path:
-    return Path(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"))
+    """The sb data root (see :mod:`sb.paths`)."""
+    return paths.data_home()
 
 
 def instances_root() -> Path:
-    return data_home() / "sb" / "instances"
+    """``<data root>/instances`` (with the macOS legacy fallback of :mod:`sb.paths`)."""
+    return paths.instances_root()
 
 
 # ----------------------------------------------------------- serialization

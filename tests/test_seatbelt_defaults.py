@@ -93,6 +93,11 @@ class SavedProfiles(unittest.TestCase):
         self.d = tempfile.mkdtemp(prefix="sbprof-")
         self.addCleanup(shutil.rmtree, self.d, True)
 
+    def test_default_profiles_dir_is_under_the_data_root(self):
+        env = {k: v for k, v in os.environ.items() if k != "XDG_DATA_HOME"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(SB.profiles_dir().parent, SB.paths.data_home())
+
     def test_xdg_data_home_is_honored(self):
         with mock.patch.dict(os.environ, {"XDG_DATA_HOME": "/x/data"}):
             self.assertEqual(str(SB.profiles_dir()), "/x/data/sb/profiles")

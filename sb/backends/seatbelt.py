@@ -55,7 +55,7 @@ Chromium's SingletonSocket) and ``seatbelt_features`` (``gpu``, ``macos-gui``,
 preference grants a GUI app needs, ported from agent-safehouse, see ``_FEATURES``).
 
 Every profile is persisted for debugging (:func:`profiles_dir`,
-:func:`save_profile`): ``$XDG_DATA_HOME/sb/profiles/<label>-<time>-<hash>.sb``,
+:func:`save_profile`): ``<data root>/profiles/<label>-<time>-<hash>.sb``,
 a ``latest.sb`` symlink, the newest ``KEEP_PROFILES`` kept.  ``sandbox-exec``
 runs from that file.  Previews (``persist=False``) write nothing and only
 report where the profile would be saved.
@@ -88,7 +88,7 @@ import time
 from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
-from sb import envscrub, resolve
+from sb import envscrub, paths, resolve
 from sb.backends.base import Backend, BackendError, LaunchContext
 from sb.explain import _seatbelt_overlay_msg, check_backend
 from sb.policy import OVERLAY_MODES, Policy, effective_rules
@@ -369,10 +369,8 @@ KEEP_PROFILES = 20
 
 
 def profiles_dir() -> Path:
-    """Where generated profiles are saved: ``$XDG_DATA_HOME/sb/profiles``
-    (default ``~/.local/share/sb/profiles``)."""
-    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return Path(base) / "sb" / "profiles"
+    """Where generated profiles are saved: ``<data root>/profiles`` (see :mod:`sb.paths`)."""
+    return paths.profiles_dir()
 
 
 def _label(s: str) -> str:

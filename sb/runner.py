@@ -72,7 +72,7 @@ def prepare_app_data(pol: P.Policy) -> list:
         for lvl in ([""] if rel == "." else ["", *rel.split(os.sep)]):
             cur = os.path.join(cur, lvl) if lvl else cur
             if not os.path.isdir(cur):
-                os.makedirs(os.path.dirname(cur), exist_ok=True)   # e.g. the sb/ parent of apps
+                os.makedirs(os.path.dirname(cur), exist_ok=True)   # e.g. <data root>/apps parents
                 os.mkdir(cur, 0o700)
                 made.append(cur)
     return made
