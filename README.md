@@ -276,3 +276,24 @@ Show the full text diff against that version? [y/N]
 
 Try it offline with the bundled synthetic older versions of the mise, rustup and claude installers: see `examples/README.md`
 (`examples/seed_history.py` pretends you ran them last month).
+
+## File and network inventory
+
+Besides the step list, unpipe derives an inventory from the plan (`src/unpipe/inventory.py`, pure, nothing is run):
+what the script **reads**, **creates/writes**, **modifies** (sed -i, appends, chmod, keyring imports), **removes** and
+which **directories** it creates, the **network** requests it makes (downloads, piped streams, refused uploads such as
+`curl -d`), the **executables it installs**, and the **sensitive** paths it touches. A compact summary is shown under
+the plan whenever it is non-empty; `--inventory` shows every path (also with `--plan`), and `--json` has an
+`inventory` object.
+
+- Paths are shown symbolically (`$HOME/.local/bin/x`, `$UNPIPE_TMP/...`) and, in the full view, expanded
+  (`/home/me/.local/bin/x`; the scratch dir is `<scratch>`). A partly unresolved path keeps its known prefix and the
+  `⟦marker⟧` for the rest (`[partly unresolved]`).
+- **Installed executables**: files written by `install -m755`, `chmod +x`, a copy/move of something already executable,
+  or (marked *inferred*) a file copied/linked/extracted into a bin directory, since copies and tar keep the source mode.
+  Each one says whether its directory is on `PATH` (a standard system dir or one in the current `$PATH`), is a
+  conventional user bin dir (`~/.local/bin`, `~/.cargo/bin`, `~/bin`, ... usually on PATH once your profile adds it) or
+  is merely named `bin`.
+- **Sensitive** categories: `shell-rc`, `ssh`, `credentials`, `autostart` (systemd units, cron, XDG autostart, launchd),
+  `system` (`/etc`, `/usr`, `/var`, ...), `dotfile` (`$HOME/.something`), `privileged` (done with sudo),
+  `unresolved-path` (the destination is not known) and `path-traversal` (`..`). Scratch-only paths are never flagged.

@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 
-from . import __version__, fetch, history, hostinfo, parsing, plandiff, shellrun, viewer
+from . import __version__, fetch, history, hostinfo, inventory, parsing, plandiff, shellrun, viewer
 from . import actions as A
 from .parsing import crosscheck
 from .executor import ExecError, Executor, Options
@@ -37,6 +37,8 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--history-dir", metavar="DIR", help="where history is kept (default: $XDG_STATE_HOME/unpipe)")
     ap.add_argument("--as", dest="as_", metavar="ID", help="track history under this name instead of the script's URL/path")
     ap.add_argument("--diff", action="store_true", help="when the script changed since the last run, always show the text diff (in a pager on a terminal)")
+    ap.add_argument("--inventory", action="store_true", help="show the full file/network inventory (reads, writes, modifies, removes, "
+                    "downloads, installed executables, sensitive paths); a compact one is always shown when non-empty")
     ap.add_argument("--json", action="store_true", help="print the plan as JSON (implies --plan)")
     ap.add_argument("--arg", action="append", default=[], help="extra argument passed to the script (repeatable)")
     ap.add_argument("--os", dest="os_", help="analyze for another OS (linux|darwin)")
@@ -235,19 +237,20 @@ def main(argv: list | None = None) -> int:
         with contextlib.redirect_stdout(io.StringIO()):     # keep stdout pure JSON; the summary goes into the document
             hist, ident, info = _track_history(ns, src, plan, host)
         doc = plan.to_dict()
+        doc["inventory"] = inventory.build(plan).to_dict()
         if info:
             doc["history"] = info
         print(json.dumps(doc, indent=2))
         return 0
     hist, ident, info = _track_history(ns, src, plan, host)
     if ns.plan:
-        print(render(plan))
+        print(render(plan, inventory_detail=ns.inventory))
         return 0
 
     pins = dict(p.split("=", 1) for p in ns.pin if "=" in p)
     ex = Executor(plan, host, Options(ns.allow_exec, ns.modify_shell, ns.allow_insecure, ns.allow_path, pins, ns.dry_run))
     blockers = ex.blockers()
-    print(render(plan, blockers=blockers))
+    print(render(plan, blockers=blockers, inventory_detail=ns.inventory))
 
     interactive = _can_prompt()
     if not ns.run and not interactive:

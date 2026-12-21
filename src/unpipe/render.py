@@ -6,6 +6,7 @@ import sys
 import unicodedata
 
 from . import actions as A
+from . import inventory
 from . import textscan
 
 _COL = {A.LOW: "32", A.MEDIUM: "33", A.HIGH: "31", A.CRITICAL: "1;97;41"}
@@ -21,7 +22,7 @@ def _c(text: str, code: str, on: bool) -> str:
     return f"\033[{code}m{text}\033[0m" if on else text
 
 
-def render(plan: A.Plan, color: bool | None = None, blockers: list | None = None) -> str:
+def render(plan: A.Plan, color: bool | None = None, blockers: list | None = None, inventory_detail: bool = False) -> str:
     color = sys.stdout.isatty() if color is None else color
     blockers = plan.blockers() if blockers is None else blockers
     out = [f"unpipe plan for {plan.origin}",
@@ -53,6 +54,9 @@ def render(plan: A.Plan, color: bool | None = None, blockers: list | None = None
         first, *detail = _safe(a.describe()).split("\n")        # multi-line steps (verification) keep their tags on line 1
         out.append(f"  {i:>2}. {_c(f'[{a.risk}]', _COL[a.risk], color):<{9 + (9 if color else 0)}} {first}{tags}")
         out += [f"      {d.strip()}" if not d.startswith("      ") else d for d in detail]
+    inv_text = inventory.render_inventory(inventory.build(plan), full=inventory_detail)
+    if inv_text:
+        out.append(inv_text)
     if plan.warnings:
         out += ["", "Warnings:"] + [f"  ! {_safe(w)}" for w in plan.warnings]
     if blockers:
