@@ -9,9 +9,17 @@ import shutil
 import subprocess
 import sys
 
+from .textscan import escape_text
+
 RESET = "\033[0m"
 BOLD, DIM = "\033[1m", "\033[2m"
 RED, GREEN, YELLOW, BLUE, MAGENTA, CYAN = ("\033[31m", "\033[32m", "\033[33m", "\033[34m", "\033[35m", "\033[36m")
+
+
+def safe_text(text: str) -> str:
+    """Make script/diff text safe to put on a terminal: every hidden, BIDI, control (ESC, CR, ...) or non-ASCII
+    character becomes a visible <U+XXXX NAME>; newlines and tabs are kept. Run this BEFORE adding our own colors."""
+    return "\n".join(escape_text(line) for line in text.split("\n"))
 
 
 def use_color(stream=None) -> bool:
@@ -95,6 +103,7 @@ def page(text: str) -> None:
 
 def show(text: str, kind: str) -> None:
     """Display a 'diff' or 'script': colored and paged on a terminal, plain otherwise."""
+    text = safe_text(text)
     if not sys.stdout.isatty():
         sys.stdout.write(text if text.endswith("\n") else text + "\n")
         return

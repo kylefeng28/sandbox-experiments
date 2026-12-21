@@ -151,7 +151,7 @@ def _track_history(ns, src, plan, host):
         print(f"         (could not compare with the previous version: {e})")
         return h, ident, info
     print("what changed in what the script does (old version re-analyzed on this machine):")
-    print(plandiff.render_summary(summary))
+    print(viewer.safe_text(plandiff.render_summary(summary)))
     info["changes"] = summary.to_dict()
     diff = plandiff.unified(old_text, src.text, f"previous ({history.short_date(baseline.last_ok_run or baseline.last_seen)} {baseline.sha256[:8]})",
                             f"current ({sha8})")
@@ -219,13 +219,13 @@ def main(argv: list | None = None) -> int:
         src = fetch.load(ns.source, ns.arg, ns.allow_insecure)
         plan = analyze(src.text, host, src.origin, src.args)
     except (ValueError, OSError) as e:
-        print(f"unpipe: {e}", file=sys.stderr)
+        print(f"unpipe: {viewer.safe_text(str(e))}", file=sys.stderr)
         return 2
     if ns.cross_check:
         rep = crosscheck.cross_check(src.text, primary=ns.parser)
         if ns.verbose:
             for n in rep.notes:
-                print(f"unpipe: cross-check: {n}", file=sys.stderr)
+                print(f"unpipe: cross-check: {viewer.safe_text(n)}", file=sys.stderr)
         for d in rep.disagreements:
             plan.warnings.append(f"parser cross-check: {d}")
             plan.actions.append(A.Unknown(command="<script>", reason=f"parsers disagree: {d}"))

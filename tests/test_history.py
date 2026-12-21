@@ -195,6 +195,22 @@ class CliHistoryTests(unittest.TestCase):
         self.assertIn("-curl -fsSL https://old.example/tool", out)
         self.assertIn("+curl -fsSL https://new.example/tool", out)
 
+    def test_hostile_characters_never_reach_the_terminal_raw(self):
+        self.ran(V1)
+        self.write(V2 + "\n# harmless\u202e comment \x1b[2J\u200b\n")
+        _, out, err, _ = self.cli("--plan", "--diff", self.script)
+        for ch in out + err:
+            self.assertTrue(ch in "\n\t" or 0x20 <= ord(ch) < 0x7F, f"raw {ch!r} in output")
+        self.assertIn("<U+202E RLO>", out)
+
+    def test_script_prompt_view_is_escaped(self):
+        self.write("echo hi # \u202e\u200b\x1b[2J\n")
+        _, out, err, asked = self.cli(self.script, prompt="y", interactive=True)
+        self.assertTrue(any("Show the script" in q for q in asked))
+        for ch in out + err:
+            self.assertTrue(ch in "\n\t" or 0x20 <= ord(ch) < 0x7F, f"raw {ch!r} in output")
+        self.assertIn("<U+202E RLO>", out)
+
     def test_interactive_prompt_shows_diff_only_when_accepted(self):
         self.ran(V1)
         self.write(V2)
