@@ -10,16 +10,17 @@ Each handler is `fn(state, cmd) -> Res`. Anything a handler can't map cleanly be
     fileops       cp, mv, ln, install, chmod
     packages      apt, pacman, dnf / yum, zypper, apk, brew
     verify        gpg, apt-key, sha256sum / shasum
+    wrappers      env, sudo, doas, timeout, nice, nohup, time, command, exec, xargs, flock, setsid, stdbuf, ionice
 
 To add a command: write `h_foo(st, c)` in the right module and list it in that module's HANDLERS.
 """
 
 from __future__ import annotations
 
-from . import extract, fileops, network, packages, shell, textparsing, verify
-from .common import RC_FILES, dir_path, path_risk, unknown, unknown_redirect, write_via_redirect
+from . import extract, fileops, network, packages, shell, textparsing, verify, wrappers
+from .common import RC_FILES, dir_path, path_risk, srcs_dest, unknown, unknown_redirect, write_via_redirect
 
-_MODULES = (network, extract, textparsing, shell, fileops, packages, verify)
+_MODULES = (network, extract, textparsing, shell, fileops, packages, verify, wrappers)
 
 HANDLERS: dict = {}
 # handlers that interpret `> file` themselves (the interpreter must not flag the redirection);
@@ -31,6 +32,4 @@ for _m in _MODULES:
     HANDLERS.update(_m.HANDLERS)
     CONSUMES_REDIRECT |= _m.CONSUMES_REDIRECT
 
-from .common import srcs_dest
-
-__all__ = ["HANDLERS", "CONSUMES_REDIRECT", "unknown", "write_via_redirect", "srcs_dest", "dir_path", "RC_FILES", "path_risk", "unknown_redirect"]
+__all__ = ["HANDLERS", "CONSUMES_REDIRECT", "unknown", "write_via_redirect", "dir_path", "RC_FILES", "path_risk", "srcs_dest", "unknown_redirect"]

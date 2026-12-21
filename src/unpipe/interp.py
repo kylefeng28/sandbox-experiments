@@ -87,6 +87,7 @@ class Interp:
         self.host = host
         self.plan = A.Plan(origin=origin, host=f"{host.os}/{host.arch} distro={host.distro} pkg={host.pkg_manager}")
         self.st = State(host=host, plan=self.plan, args=list(args or []))
+        self.st.dispatch = self.dispatch
         self.cap_rc: int | None = 0
         self.builtins = {
             ":": self.b_true, "true": self.b_true, "false": self.b_false, "echo": self.b_echo,
@@ -96,11 +97,11 @@ class Interp:
             "export": self.b_export, "local": self.b_export, "declare": self.b_export,
             "typeset": self.b_export, "unset": self.b_unset, "shift": self.b_shift,
             "read": self.b_read, "getopts": self.b_read, "trap": self.b_trap,
-            "command": self.b_lookup, "type": self.b_lookup, "which": self.b_lookup,
+            "command": self.b_command, "type": self.b_lookup, "which": self.b_lookup,
             "uname": self.b_uname, "id": self.b_id, "whoami": self.b_id, "arch": self.b_uname,
             "dirname": self.b_pathfn, "basename": self.b_pathfn,
             "ldd": self.b_ldd, "getconf": self.b_getconf, "source": self.b_source, ".": self.b_source,
-            "eval": self.b_eval, "xargs": self.b_unknown,
+            "eval": self.b_eval,
         }
         self.builtins["readonly"] = self.b_export
         for n in NOOP:
@@ -584,31 +585,18 @@ class Interp:
         argv = self.expand_args(node.words)
         if not argv:
             return Res("")
-        priv = False
-        while argv:
-            n = argv[0]
-            if n in ("sudo", "doas"):
-                priv, i = True, 1
-                while i < len(argv) and argv[i].startswith("-"):
-                    i += 2 if argv[i] in ("-u", "-g", "-h", "-p", "-C", "-U", "-r", "-t") else 1
-                argv = argv[i:]
-            elif n == "env":
-                i = 1
-                while i < len(argv) and (argv[i].startswith("-") or re.match(r"^[A-Za-z_]\w*=", argv[i])):
-                    i += 1
-                argv = argv[i:]
-            elif n in ("exec", "nohup", "time", "builtin", "nice") or (n == "command" and len(argv) > 1 and argv[1] not in ("-v", "-V")):
-                argv = argv[1:]
-            else:
-                break
-        if not argv:
-            return Res("")
-        st.priv = priv
         text_in = inp.out if inp and not inp.stream else None     # a stream carries bytes, not known text
         if text_in is None and heredoc is not None:      # here-string / heredoc feeds text filters
             text_in = heredoc
         c = Cmd(argv=argv, stdin=inp.stream if inp else None, stdin_text=text_in,
                 piped_out=piped_out, capture=capture, out_mode=mode, out_path=path, heredoc=heredoc, raw=" ".join(argv))
+        return self.dispatch(c)
+
+    def dispatch(self, c: Cmd) -> Res:
+        """Run one command through functions, builtins and handlers. Wrappers (env, sudo, find -exec, ...)
+        call this (via State.dispatch) for the command they run."""
+        st, argv = self.st, c.argv
+        mode = c.out_mode
         name = argv[0]
         if name in st.funcs:
             return self.call_func(name, argv[1:], c)
@@ -754,6 +742,11 @@ class Interp:
             except ParseError:
                 self.st.warn("could not parse EXIT trap")
         return Res("", 0)
+
+    def b_command(self, c):
+        if "-v" in c.argv[1:2] or "-V" in c.argv[1:2]:
+            return self.b_lookup(c)
+        return C.HANDLERS["command"](self.st, c)
 
     def b_lookup(self, c):
         names = [a for a in c.argv[1:] if not a.startswith("-")]

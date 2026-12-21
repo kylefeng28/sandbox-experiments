@@ -148,6 +148,21 @@ uv run python -m unittest discover -s tests -t .
   validated against the allowed roots before anything is changed. Any other `-exec`, or an unsupported predicate on a destructive
   find, is an `Unknown` blocker.
 
+## Wrapped commands
+
+Commands that run another command are unwrapped, and the inner command is analyzed exactly as if it stood alone
+(`src/unpipe/commands/wrappers.py`): `env` (`-i`, `-u`, `-C`, `-S`, `NAME=val`), `nice`, `nohup`, `time`, `timeout`,
+`command`, `exec`, `builtin`, `setsid`, `stdbuf`, `ionice`, `flock FILE cmd` (the lock file shows up as a write),
+`xargs` (its arguments come from stdin at run time, so what it does is *conditional* and blocks execution) and
+`sudo`/`doas` (everything the inner command does is marked privileged and raised to HIGH). The outer command inherits
+the inner one's risk; an unknown inner command is an Unknown blocker. `env` or `sudo -v` with no command is benign.
+An option unpipe doesn't understand (`flock -c 'string'`, `sudo -s`, `time -o FILE`, `xargs -a FILE`, ...) makes the
+command an Unknown rather than being guessed at.
+
+`find` is read-only unless it has `-delete` or `-exec`/`-execdir`/`-ok`/`-okdir`. `-exec rm`/`chmod MODE` on `{}` stay
+the native `FindApply` action; any other `-exec CMD {} ;|+` analyzes `CMD` (with `{}` as an unknown file) through the
+same dispatch, conditionally, so `-exec stat {} +` is read-only and an unknown command is a blocker.
+
 ## Output redirection
 
 `cmd > file` for a command unpipe doesn't specially handle is graded by the destination instead of being a flat "unknown":

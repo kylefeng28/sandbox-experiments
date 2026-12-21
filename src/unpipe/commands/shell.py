@@ -56,7 +56,8 @@ def h_mktemp(st: State, c: Cmd) -> Res:
 _VALUE_PREDICATES = {"-name", "-iname", "-type", "-mindepth", "-maxdepth", "-mtime", "-mmin", "-path", "-ipath",
                      "-regex", "-perm", "-user", "-group", "-size", "-newer", "-maxdepth"}
 _NOOP_PREDICATES = {"-print", "-print0", "-a", "-and", "-true", "-depth", "-xdev", "-mount", "-follow"}
-_WRITERS = ("-fprint", "-fprint0", "-fprintf", "-fls", "-ok", "-okdir")
+_WRITERS = ("-fprint", "-fprint0", "-fprintf", "-fls")
+_EXECS = ("-exec", "-execdir", "-ok", "-okdir")
 
 
 def _parse_exec(expr: list, j: int):
@@ -77,6 +78,25 @@ def _parse_exec(expr: list, j: int):
     return None
 
 
+def _exec_inner(expr: list, j: int):
+    """-exec CMD ARGS ... (;|+)  ->  (cmd, next_index) or None when unterminated/empty."""
+    k = j + 1
+    while k < len(expr) and expr[k] not in (";", "+", "\\;"):
+        k += 1
+    if k >= len(expr) or k == j + 1:
+        return None
+    return expr[j + 1:k], k + 1
+
+
+def _run_exec(st: State, c: Cmd, cmd: list) -> None:
+    """Analyze the command `find -exec` runs, with {} standing for the (unknown at plan time) matched files.
+    It runs zero or more times, so whatever it records is conditional."""
+    from ..state import UNRES
+    from .wrappers import run_inner
+    marker = f"{UNRES}find\u27e7"
+    run_inner(st, c, [a.replace("{}", marker) for a in cmd], dirty=True)
+
+
 def h_find(st: State, c: Cmd) -> Res:
     args = c.argv[1:]
     i = 0
@@ -88,6 +108,7 @@ def h_find(st: State, c: Cmd) -> Res:
     expr = args[i:]
     spec: dict = {}
     op = mode = None
+    generic = False
     supported, j = True, 0
     while j < len(expr):
         t = expr[j]
@@ -95,11 +116,17 @@ def h_find(st: State, c: Cmd) -> Res:
             return unknown(st, c, f"find {t} writes files or runs commands")
         if t == "-delete":
             op = "remove"
-        elif t in ("-exec", "-execdir"):
-            parsed = _parse_exec(expr, j)
-            if parsed is None:
-                return unknown(st, c, "find -exec of a command other than `rm` / `chmod MODE` on {}")
-            op, mode, j = parsed
+        elif t in _EXECS:
+            parsed = _parse_exec(expr, j) if t in ("-exec", "-execdir") and op is None else None
+            if parsed is not None:
+                op, mode, j = parsed        # modelled natively as FindApply
+                continue
+            inner = _exec_inner(expr, j)
+            if inner is None:
+                return unknown(st, c, f"find {t} without a terminating ; or +")
+            _run_exec(st, c, inner[0])      # any other command: analyzed through the normal dispatch
+            generic = True
+            j = inner[1]
             continue
         elif t in _NOOP_PREDICATES:
             pass
@@ -130,7 +157,7 @@ def h_find(st: State, c: Cmd) -> Res:
             supported = False       # -o, !, ( ), -prune, ...
         j += 1
     if op is None:
-        return Res(None, 0)         # a plain search/listing: read-only, output unknown
+        return Res(None, 0)         # a plain search/listing, or only -exec of other commands: output unknown
     if not supported:
         return unknown(st, c, "find combines a destructive action with predicates unpipe can't evaluate")
     for r in roots:
