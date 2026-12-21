@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 from . import actions as A
 
-_RISK = {A.LOW: 0, A.MEDIUM: 1, A.HIGH: 2}
+_RISK = A.RISK_ORDER
 
 
 @dataclass

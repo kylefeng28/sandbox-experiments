@@ -11,6 +11,7 @@ import re
 
 from . import actions as A
 from . import commands as C
+from . import textscan
 from .hostinfo import HostInfo
 from .shparse import (AndOr, Arith, ArrayLit, Case, CmdSub, Simple, FuncDef, Group, If, Lexer, Lit, Loop,
                       ParseError, Pipeline, Seq, Unk, Var, render_word)
@@ -114,6 +115,7 @@ class Interp:
     # ---- entry ---------------------------------------------------------------
     def run(self, src: str) -> A.Plan:
         self.plan.sha256 = hashlib.sha256(src.encode()).hexdigest()
+        self._scan_text(src)       # raw-text scan runs before parsing, so it also covers scripts that don't parse
         try:
             tree = parse(src)
         except ParseError as e:
@@ -123,10 +125,21 @@ class Interp:
         if self.st.exit_trap is not None:
             self.st.dirty = False
             self._run_guarded(self.st.exit_trap)
-        if not self.plan.actions:
+        if not any(not isinstance(a, A.SuspiciousText) for a in self.plan.actions):   # an empty plan must never read as "safe"
             self.plan.actions.append(A.Unknown(command="<script>", reason="no actions could be extracted; the script may reject the given "
                                                 "arguments/host or do something this tool can't see -- review it by hand"))
         return self.plan
+
+    def _scan_text(self, src: str):
+        """Hidden/lookalike characters (textscan): one action per severity, so the plan shows them up front."""
+        findings = textscan.scan(src)
+        for sev in (textscan.CRITICAL, textscan.HIGH, textscan.MEDIUM, textscan.LOW):
+            fs = [f for f in findings if f.severity == sev]
+            if fs:
+                crit_or_high = sev in (textscan.CRITICAL, textscan.HIGH)
+                self.plan.actions.append(A.SuspiciousText(risk=sev, executable=not crit_or_high, findings=[f.to_dict() for f in fs]))
+                if crit_or_high:
+                    self.plan.warnings.append(f"{sev.upper()}: {len(fs)} suspicious character(s) in the script text (see plan)")
 
     def _run_guarded(self, tree):
         try:

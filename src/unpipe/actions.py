@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
-LOW, MEDIUM, HIGH = "low", "medium", "high"
+LOW, MEDIUM, HIGH, CRITICAL = "low", "medium", "high", "critical"
+RISK_ORDER = {LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3}     # CRITICAL: never executable, always a blocker
 
 
 @dataclass
@@ -309,6 +310,24 @@ class Unknown(Action):
 
 
 @dataclass
+class SuspiciousText(Action):
+    """Characters in the raw script text that make what you read differ from what runs (see textscan.py).
+    critical => BIDI/zero-width/control characters: never executable."""
+    kind = "suspicious-text"
+    risk: str = HIGH
+    executable: bool = False
+    findings: list = field(default_factory=list)       # textscan.Finding.to_dict() entries
+    def describe(self):
+        n = len(self.findings)
+        sev = self.risk.upper()
+        head = f"{sev}: {n} suspicious character{'s' if n != 1 else ''} in the script text"
+        rows = [f"{f['line']}:{f['col']} {f['codepoint']} {f['name']} ({f['reason']}; in {f['context']})\n      | {f['excerpt']}"
+                for f in self.findings[:6]]
+        more = [f"... and {n - 6} more"] if n > 6 else []
+        return "\n      ".join([head, *rows, *more])
+
+
+@dataclass
 class Plan:
     origin: str
     sha256: str = ""
@@ -319,8 +338,7 @@ class Plan:
 
     @property
     def max_risk(self) -> str:
-        order = {LOW: 0, MEDIUM: 1, HIGH: 2}
-        return max((a.risk for a in self.actions), key=order.get, default=LOW)
+        return max((a.risk for a in self.actions), key=RISK_ORDER.get, default=LOW)
 
     @property
     def executable(self) -> bool:

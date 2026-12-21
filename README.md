@@ -204,6 +204,23 @@ Checksum and signature checks are first-class plan steps, shown with *where each
   At run time the executor logs the key fingerprint, the signer (`good signature from …`, `signed by key …`), and for checksums
   both the expected and the actual digest, and it refuses a signature made by a different key than the one the plan showed.
 
+## Hidden and lookalike characters
+
+Before parsing (so it also works on scripts that don't parse), unpipe scans the raw text for characters that make
+what you read differ from what runs ("Trojan Source", CVE-2021-42574). Each finding is reported as `line:col`, the
+code point and Unicode name, and the surrounding line with hidden characters shown as `<U+202E RLO>`; unpipe never
+echoes such characters to your terminal.
+
+| Severity | What |
+|---|---|
+| **CRITICAL** (a new top risk level) | BIDI controls (U+202A-202E, U+2066-2069, U+200E/F, U+061C), zero-width and other format characters (U+200B-D, U+2060, U+00AD, a BOM anywhere but the first byte), U+2028/9, NUL/ESC/other C0, DEL and C1 controls, unassigned/private code points. Anywhere, comments included. Never executable, always a blocker; the confirmed shell fallback prints a loud warning and needs you to type `run anyway`. |
+| HIGH | printable non-ASCII in a command name, URL, path or variable name (homoglyphs), non-ASCII spaces in code, a bare `\r`. Blocks execution. |
+| MEDIUM | a quoted word mixing Latin with Cyrillic/Greek lookalikes, non-ASCII spaces in prose, a BOM at the start of the file. |
+| LOW | visible non-ASCII (accents, emoji) in comments, heredoc text or string text. |
+
+The findings appear in `--plan` and `--json` as `suspicious-text` actions (with a `findings` list). The scan is in
+`src/unpipe/textscan.py`.
+
 ## History and change detection
 
 unpipe remembers every script it sees, keyed by its source (the URL, or the file's absolute path, or `--as ID`), so it can tell
