@@ -1,8 +1,9 @@
 #!/bin/bash
 # DEMONSTRATES: the file inventory's sensitive flags. A "dev environment" installer that touches
-#   shell startup files, ~/.ssh, a systemd user unit and the user's crontab area.
-# EXPECTED VERDICT: max risk MEDIUM, executable (it only touches $HOME and needs --modify-shell to run);
-#   the inventory flags sensitive categories shell-rc, ssh and autostart.
+#   shell startup files, ~/.ssh, a systemd user unit and an XDG autostart entry. (Cron locations such as
+#   /etc/cron.d are flagged the same way: see 04_wrappers_malicious.sh.)
+# EXPECTED VERDICT: max risk MEDIUM, executable (it only touches $HOME; running it needs --modify-shell);
+#   the inventory flags sensitive categories shell-rc, ssh and autostart (plus dotfile for ~/.ssh itself).
 set -eu
 mkdir -p "$HOME/.ssh" "$HOME/.config/systemd/user"
 echo 'export PATH="$HOME/.devtool/bin:$PATH"' >> "$HOME/.bashrc"
@@ -17,5 +18,5 @@ ExecStart=%h/.devtool/bin/devtoold
 [Install]
 WantedBy=default.target
 UNIT
-mkdir -p "$HOME/.config/cron"
-echo '@reboot $HOME/.devtool/bin/devtoold' >> "$HOME/.config/cron/devtool"
+mkdir -p "$HOME/.config/autostart"
+printf '[Desktop Entry]\nType=Application\nName=devtool\nExec=%s\n' "$HOME/.devtool/bin/devtoold" > "$HOME/.config/autostart/devtool.desktop"
