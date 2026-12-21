@@ -295,6 +295,11 @@ Show the full text diff against that version? [y/N]
 Try it offline with the bundled synthetic older versions of the mise, rustup and claude installers: see `examples/README.md`
 (`examples/seed_history.py` pretends you ran them last month).
 
+## Examples
+
+`examples/scripts/` has small sample installers (benign, distro-branching, wrappers, sensitive paths, known-text resolution,
+hostile, and a generator for Trojan-Source ones) with the verdict each should get; see `examples/scripts/README.md`.
+
 ## File and network inventory
 
 Besides the step list, unpipe derives an inventory from the plan (`src/unpipe/inventory.py`, pure, nothing is run):
