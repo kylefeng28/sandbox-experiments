@@ -63,6 +63,7 @@ class State:
     sources: dict = field(default_factory=dict)      # file path -> where its content came from (URL / "script literal")
     contents: dict = field(default_factory=dict)     # file path -> text the script wrote there (literals only)
     origins: dict = field(default_factory=dict)      # variable name -> where its unresolved value comes from
+    reads: list = field(default_factory=list)        # paths read by read-only tools (ls, stat, wc FILE, ...)
     hash_refs: list = field(default_factory=list)    # paths whose sha256 appears symbolically as ⟦sha256:N⟧
     dispatch: object | None = None                   # Interp.dispatch(Cmd) -> Res; wrappers use it to run their inner command
     last_capture_url: str | None = None              # URL of the last response a $(...) capture would consume

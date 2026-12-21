@@ -10,6 +10,7 @@ Each handler is `fn(state, cmd) -> Res`. Anything a handler can't map cleanly be
     fileops       cp, mv, ln, install, chmod
     packages      apt, pacman, dnf / yum, zypper, apk, brew
     verify        gpg, apt-key, sha256sum / shasum
+    posix         fold, column, sort, uniq, wc, base64, md5sum, basename, seq, expr, ls/stat, rmdir, ...
     wrappers      env, sudo, doas, timeout, nice, nohup, time, command, exec, xargs, flock, setsid, stdbuf, ionice
 
 To add a command: write `h_foo(st, c)` in the right module and list it in that module's HANDLERS.
@@ -17,10 +18,10 @@ To add a command: write `h_foo(st, c)` in the right module and list it in that m
 
 from __future__ import annotations
 
-from . import extract, fileops, network, packages, shell, textparsing, verify, wrappers
+from . import extract, fileops, network, packages, posix, shell, textparsing, verify, wrappers
 from .common import RC_FILES, dir_path, path_risk, srcs_dest, unknown, unknown_redirect, write_via_redirect
 
-_MODULES = (network, extract, textparsing, shell, fileops, packages, verify, wrappers)
+_MODULES = (network, extract, textparsing, shell, fileops, packages, verify, wrappers, posix)
 
 HANDLERS: dict = {}
 # handlers that interpret `> file` themselves (the interpreter must not flag the redirection);

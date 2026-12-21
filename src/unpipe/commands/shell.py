@@ -6,7 +6,7 @@ import re
 
 from .. import actions as A
 from ..state import Cmd, Res, State, flag_val, has_flag, parse_args
-from .common import unknown
+from .common import path_risk, unknown
 from .fileops import MODE_RE
 
 
@@ -40,7 +40,8 @@ def h_rm(st: State, c: Cmd) -> Res:
 def h_touch(st: State, c: Cmd) -> Res:
     _, pos = parse_args(c.argv[1:], {"-d", "-t", "-r"})
     for p in pos:
-        st.add(A.WriteFile(path=st.abspath(p), content="", append=True))
+        a = st.add(A.WriteFile(path=st.abspath(p), content="", append=True))
+        a.risk = path_risk(a.path)
     return Res("", 0)
 
 

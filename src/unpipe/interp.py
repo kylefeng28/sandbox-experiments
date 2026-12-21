@@ -12,6 +12,7 @@ import re
 from . import actions as A
 from . import commands as C
 from . import textscan
+from .commands import posixtext
 from .hostinfo import HostInfo
 from .shparse import (AndOr, Arith, ArrayLit, Case, CmdSub, Simple, FuncDef, Group, If, Lexer, Lit, Loop,
                       ParseError, Pipeline, Seq, Unk, Var, render_word)
@@ -99,7 +100,6 @@ class Interp:
             "read": self.b_read, "getopts": self.b_read, "trap": self.b_trap,
             "command": self.b_command, "type": self.b_lookup, "which": self.b_lookup,
             "uname": self.b_uname, "id": self.b_id, "whoami": self.b_id, "arch": self.b_uname,
-            "dirname": self.b_pathfn, "basename": self.b_pathfn,
             "ldd": self.b_ldd, "getconf": self.b_getconf, "source": self.b_source, ".": self.b_source,
             "eval": self.b_eval,
         }
@@ -107,7 +107,8 @@ class Interp:
         for n in NOOP:
             self.builtins.setdefault(n, self.b_true)
         for n in SAFE_UNRESOLVED:
-            self.builtins.setdefault(n, self.b_safe)
+            if n not in C.HANDLERS:     # a real handler (commands/posix.py) beats the "unknown output" fallback
+                self.builtins.setdefault(n, self.b_safe)
         for n in SHELLS:
             self.builtins[n] = self.b_shell
         for n in INTERPRETERS:
@@ -641,26 +642,27 @@ class Interp:
 
     def b_echo(self, c):
         args = c.argv[1:]
-        nl = True
+        nl, esc = True, False
         while args and re.fullmatch(r"-[neE]+", args[0]):
             nl = nl and "n" not in args[0]
+            esc = ("e" in args[0]) or (esc and "E" not in args[0])
             args = args[1:]
-        return self._text_out(c, " ".join(args) + ("\n" if nl else ""))
+        text = " ".join(args)
+        if esc:         # echo -e: backslash escapes (sh builtins differ, so only when asked)
+            text = posixtext.unescape(text)
+            if text is None:
+                return Res(None, 0)
+            if "\0STOP" in text:
+                text, nl = text.split("\0STOP")[0], False
+        return self._text_out(c, text + ("\n" if nl else ""))
 
     def b_printf(self, c):
         if len(c.argv) < 2:
             return Res("", 0)
-        fmt, vals = c.argv[1], c.argv[2:]
-        n = fmt.replace("%%", "").count("%")
-        if n != fmt.count("%s") or (n and len(vals) % n):
-            return Res(None, 0)
-        segs = fmt.encode().decode("unicode_escape", "ignore").replace("%%", "\0").split("%s")
-        out = ""
-        for r in range(max(1, len(vals) // n) if n else 1):
-            chunk = vals[r * n:(r + 1) * n]
-            chunk += [""] * (n - len(chunk))
-            out += segs[0] + "".join(v + sg for v, sg in zip(chunk, segs[1:]))
-        return self._text_out(c, out.replace("\0", "%"))
+        out = posixtext.printf(c.argv[1], c.argv[2:])
+        if out is None:
+            return Res(None, 0)     # a conversion we don't model (%f, %*d ...): value unknown
+        return self._text_out(c, out.split("\0STOP")[0])
 
     def b_cat(self, c):
         if c.heredoc is not None and len(c.argv) == 1:
@@ -771,13 +773,6 @@ class Interp:
         if c.argv[0] == "whoami" or a in (["-un"], ["-nu"]):
             return Res("$USER\n", 0)
         return Res(f"{self.host.uid}\n", 0) if a == ["-u"] else Res(None, 0)
-
-    def b_pathfn(self, c):
-        a = [x for x in c.argv[1:] if not x.startswith("-")]
-        if self.st.dirty or len(a) != 1:
-            return Res(None, 0)
-        fn = posixpath.dirname if c.argv[0] == "dirname" else posixpath.basename
-        return Res((fn(a[0]) or ".") + "\n", 0)
 
     def b_ldd(self, c):
         h = self.host

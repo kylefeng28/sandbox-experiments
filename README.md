@@ -78,7 +78,7 @@ to ask on it refuses (exit 3). A shell run is recorded in the history as a run (
 | `shparse.py` | Side-effect-free bash parser → AST (pipelines, `if`/`case`/loops, functions, heredocs, `[[ ]]`, arrays, `$(( ))`, …). Unsupported syntax raises, it never guesses. |
 | `hostinfo.py` | Platform / arch / distro / libc / package manager / installed tools. Overridable to plan for another machine. |
 | `interp.py` | Abstract interpreter. Resolves `uname`, `/etc/os-release`, `command -v`, string tests, `case`, functions, `shift`/arg loops against `HostInfo`; records every side effect as an `Action` instead of doing it. |
-| `commands/` | Intent handlers, one module per tool family: `network` (curl, wget), `extract` (tar, unzip, zstd/gzip/xz/bzip2 incl. pipes into tar), `textparsing` (head, tail, cut, tr, grep, **sed**, **awk**), `shell` (mkdir, rm, touch, mktemp, **find**), `fileops` (cp, mv, ln, install, chmod), `packages` (apt, pacman, dnf/yum, zypper, apk, brew), `verify` (gpg, apt-key, sha256sum). To add a command, write `h_foo(st, c)` and list it in that module's `HANDLERS`. |
+| `commands/` | Intent handlers, one module per tool family: `network` (curl, wget), `extract` (tar, unzip, zstd/gzip/xz/bzip2 incl. pipes into tar), `textparsing` (head, tail, cut, tr, grep, **sed**, **awk**), `shell` (mkdir, rm, touch, mktemp, **find**), `fileops` (cp, mv, ln, install, chmod), `packages` (apt, pacman, dnf/yum, zypper, apk, brew), `verify` (gpg, apt-key, sha256sum), `posix` (see below). To add a command, write `h_foo(st, c)` and list it in that module's `HANDLERS`. |
 | `sedlib.py` / `awklib.py` | Pure sed and awk subset engines (no processes). They evaluate filters on known text, and `sedlib` also applies `sed -i` edits natively. |
 | `actions.py` | The IR: `Download`, `Extract`, `FileOp`, `PackageInstall`, `WriteFile`, `ShellRcEdit`, … each with a risk level. |
 | `executor.py`, `pkgmgr.py`, `github.py` | Performs actions with plain Python (no shell). Package managers get an argv built from validated names; GitHub release downloads are checked against the digest GitHub published. |
@@ -134,6 +134,24 @@ GitHub's published digest verified when available; package manager must match th
 uv run python -m unittest discover -s tests -t .
 ```
 
+
+## POSIX / coreutils tools
+
+`commands/posix.py` (pure logic in `commands/posixtext.py`) handles the standard tools installers lean on. Text filters run
+**only on known stdin text**; with file operands, unknown/tainted (`⟦…⟧`) input or a flag that isn't modelled the result stays
+unresolved. Nothing is guessed, and nothing is executed.
+
+* filters: `fold` (-w -s -b), `column -t` (-s -o), `fmt` (only single-line paragraphs), `expand`/`unexpand` (-t N, -a),
+  `rev`, `tac`, `nl` (-b -n -w -s -v -i), `sort` (-u -n -r -V -f -b -k -t; refuses when C and locale collation could
+  disagree), `uniq` (-c -d -u -i), `wc` (-l -w -c -m; GNU/macOS padding), `paste` (-s -d, `-` operands), `join`
+  (pure function; files are never read), `base64` (encode/decode, -w), `md5sum`/`sha1sum`/`sha224sum`/`sha384sum`/`sha512sum`/`b2sum`
+  of stdin, `xxd -p`/`-r -p`, `od -An -tx1`, and full `printf` (`%s %b %d %i %u %x %X %o %c`, widths, reused formats) and `echo -e`.
+* pure helpers: `basename` (-a -s, SUFFIX), `dirname`, `realpath -s`, `seq`, `expr` (arithmetic, comparisons, `|` `&`, `length`, `substr`).
+* read-only inspectors (`ls`, `stat`, `du`, `df`, `file`, `readlink`, `realpath`, `date`, `hostname`, `uname`, `id`, `whoami`, `getconf`,
+  `nproc`, `printenv`, `tput`, `stty`, `clear`, `sleep`, `umask`, `ulimit`, `trap`, `wait`, `read`, `getopts`): LOW; the paths they
+  read are recorded in `State.reads`. `date -s` / `date MMDD…` and `hostname NAME` are blockers (they change the system).
+* `rmdir` of a scratch dir is a no-op; elsewhere, and `chown`/`chgrp`, `md5sum -c` and friends are blockers (not performed natively).
+  `touch` risk now follows the destination like redirects do.
 
 ## sed, awk and find
 
