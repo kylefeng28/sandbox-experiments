@@ -245,7 +245,12 @@ class GpgExecutionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.gh = tempfile.mkdtemp(prefix="sc-gpg-")
         os.chmod(cls.gh, 0o700)
-        run = lambda *a, **k: subprocess.run(["gpg", "--batch", "--homedir", cls.gh, *a], capture_output=True, check=True, **k)
+        def run(*a, **k):
+            try:
+                return subprocess.run(["gpg", "--batch", "--homedir", cls.gh, *a], capture_output=True, check=True, **k)
+            except (subprocess.CalledProcessError, OSError) as e:      # e.g. key generation fails in a sandbox
+                shutil.rmtree(cls.gh, ignore_errors=True)
+                raise unittest.SkipTest(f"gpg unusable here: {e}")
         run("--passphrase", "", "--quick-gen-key", "unpipe-test@example.invalid", "ed25519", "sign", "never")
         cls.armored = run("--armor", "--export").stdout
         cls.binary = run("--export").stdout
