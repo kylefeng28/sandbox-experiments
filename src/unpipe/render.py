@@ -6,8 +6,7 @@ import sys
 import unicodedata
 
 from . import actions as A
-from . import inventory
-from . import textscan
+from . import inventory, textscan
 
 _COL = {A.LOW: "32", A.MEDIUM: "33", A.HIGH: "31", A.CRITICAL: "1;97;41"}
 
@@ -56,7 +55,7 @@ def render(plan: A.Plan, color: bool | None = None, blockers: list | None = None
         out += [f"      {d.strip()}" if not d.startswith("      ") else d for d in detail]
     inv_text = inventory.render_inventory(inventory.build(plan), full=inventory_detail)
     if inv_text:
-        out.append(inv_text)
+        out.append(_safe(inv_text))
     if plan.warnings:
         out += ["", "Warnings:"] + [f"  ! {_safe(w)}" for w in plan.warnings]
     if blockers:
