@@ -45,7 +45,10 @@ def normalize(path: str) -> str:
         p = "$HOME" + p[1:]
     p = p.replace("${HOME}", "$HOME")
     if UNRES in p or ".." in p.split("/"):
-        return re.sub(r"/{2,}", "/", p)         # don't normpath across markers / `..` (kept so it can be flagged)
+        # don't normpath across markers / `..` (kept so it can be flagged); collapse `//` only OUTSIDE ⟦markers⟧,
+        # whose text (e.g. an https:// URL) must stay as it was
+        parts = re.split(r"(\u27e6[^\u27e7]*\u27e7)", p)
+        return "".join(x if x.startswith("\u27e6") else re.sub(r"/{2,}", "/", x) for x in parts)
     return posixpath.normpath(p) if p else p
 
 
@@ -383,6 +386,9 @@ class _Builder:
             n = NetUse(m.group(0) if m else "<unknown host>", self.step, "upload", "", detail=" ".join((a.command or "").split())[:100])
             self.inv.network_sources.append(n)
             self.inv.uploads.append(n)
+            # the local files being sent (`-T f`, `-d @f`, `-F k=@f`): record them as sensitive reads, e.g. ~/.ssh keys
+            for m in re.finditer(r"(?:^|[\s=@])((?:~|\$HOME|\$\{HOME\}|/etc|/root)(?:/[^\s'\"]*)?)", a.command or ""):
+                self._add(self.inv.reads, m.group(1), "uploaded", a, sens=True)
 
 
 def build(plan: A.Plan, home: str | None = None, path_env: str | None = None) -> Inventory:
