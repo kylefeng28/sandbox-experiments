@@ -887,9 +887,9 @@ class Interp:
             child._run_guarded(parse(action.payload))
         except ParseError as e:
             action.findings.append(f"Could not parse payload: {e}")
-        for a in child.plan.actions[:20]:
+        for a, description in A.grouped_descriptions(child.plan.actions[:20]):
             prefix = "[CRITICAL] " if a.risk == A.CRITICAL else ""
-            action.findings.append(prefix + a.describe())
+            action.findings.append(prefix + description)
 
     def b_shell(self, c):
         st = self.st

@@ -245,7 +245,8 @@ like `tool=echo` followed by `"$tool" hello` also triggers this conservative che
 variable arguments, positional forwarding and directory prefixes such as `"$HOME/bin/tool"`
 do not trigger it by themselves.
 
-Each resolved stage inside a command substitution shows its enclosing assignment. For example,
+The report shows each original assignment once and lists its resolved commands underneath in order.
+Repeated identical commands have a count. For example,
 if `tool` resolves to `echo`, the report can show
 
 ```text

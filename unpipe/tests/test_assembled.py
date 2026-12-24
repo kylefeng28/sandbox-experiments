@@ -26,9 +26,30 @@ class AssembledCommandTests(unittest.TestCase):
         self.assertTrue(findings[1].conditional)
         text = render(plan, color=False)
         self.assertIn("[CRITICAL] found obfuscated/assembled command:", text)
-        self.assertIn("obfuscated: " + source, text)
-        self.assertIn("deobfuscated: openssl version ⟦_k⟧", text)
+        self.assertEqual(text.count(source), 1)
+        self.assertIn("deobfuscated: openssl version ⟦_k⟧  [conditional]", text)
         self.assertNotIn("Trojan Source", text)
+
+    def test_four_stages_share_one_source_in_plan_and_nested_findings(self):
+        source = 'result=$($one hi | $two | $three | $four)'
+        script = 'one=echo; two=cat; three=sort; four=uniq; ' + source
+        plan = analyze(script, host())
+        self.assertEqual(len([a for a in plan.to_dict()["actions"] if a["kind"] == "assembled-command"]), 4)
+        nested = analyze("printf '%s' '" + script + "' | zsh", host())
+        shell, = [a for a in nested.actions if isinstance(a, A.NestedScript)]
+        for text in (render(plan, color=False), "\n".join(shell.findings)):
+            self.assertEqual(text.count(source), 1)
+            self.assertEqual(text.count("[CRITICAL] found obfuscated/assembled command:"), 1)
+            self.assertEqual([line.split("deobfuscated: ")[1] for line in text.splitlines()
+                              if "deobfuscated: " in line], ["echo hi", "cat", "sort", "uniq"])
+
+    def test_repeat_counts_and_privilege_stay_with_their_stage(self):
+        source = 'out=$($tool | sudo $tool | $tool)'
+        text = render(analyze("tool=cat; " + source + "; other=$($tool)", host()), color=False)
+        self.assertEqual(text.count(source), 1)
+        self.assertEqual(text.count("other=$($tool)"), 1)
+        self.assertIn("deobfuscated: cat  (x2)", text)
+        self.assertIn("deobfuscated: cat  [needs sudo]", text)
 
     def test_assembled_command_alone_blocks_and_preserves_actions(self):
         for src in (r"""a=mk; b=dir; "${a}${b}" /tmp/example""",

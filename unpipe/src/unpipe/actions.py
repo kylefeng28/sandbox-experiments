@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 
 from .textscan import escape_char
@@ -294,14 +295,40 @@ class AssembledCommand(Action):
     obfuscated: str = ""
     deobfuscated: str = ""
 
-    def describe(self):
-        def line(value):
-            visible = "".join(ch if ch.isprintable() else escape_char(ch) for ch in value[:4096])
-            return visible + (" ... (full text in --json)" if len(value) > 4096 else "")
+    @staticmethod
+    def _line(value):
+        visible = "".join(ch if ch.isprintable() else escape_char(ch) for ch in value[:4096])
+        return visible + (" ... (full text in --json)" if len(value) > 4096 else "")
 
-        return ("found obfuscated/assembled command:\n"
-                f"      obfuscated: {line(self.obfuscated)}\n"
-                f"      deobfuscated: {line(self.deobfuscated)}")
+    def describe(self):
+        return self._header() + f"\n      deobfuscated: {self._line(self.deobfuscated)}"
+
+    def _header(self):
+        return f"found obfuscated/assembled command:\n      obfuscated: {self._line(self.obfuscated)}"
+
+    def describe_group(self, commands):
+        lines = [self._header()]
+        counts = Counter((a.deobfuscated, a.privileged, a.conditional) for a in commands)
+        for (command, privileged, conditional), count in counts.items():
+            tags = ("  [needs sudo]" if privileged else "") + ("  [conditional]" if conditional else "")
+            repeat = f"  (x{count})" if count > 1 else ""
+            lines.append(f"      deobfuscated: {self._line(command)}{tags}{repeat}")
+        return "\n".join(lines)
+
+
+def grouped_descriptions(actions):
+    """Display each original source once, leaving individual actions intact for execution and JSON."""
+    groups = {}
+    for a in actions:
+        if isinstance(a, AssembledCommand):
+            groups.setdefault(a.obfuscated, []).append(a)
+    for a in actions:
+        if isinstance(a, AssembledCommand):
+            group = groups.pop(a.obfuscated, None)
+            if group:
+                yield a, a.describe_group(group)
+        else:
+            yield a, a.describe()
 
 
 @dataclass

@@ -42,9 +42,10 @@ def render(plan: A.Plan, color: bool | None = None, blockers: list | None = None
     if not plan.actions:
         out.append("  (nothing)")
     rows = []   # collapse identical consecutive-or-repeated steps: "(x5)"
-    for a in plan.actions:
+    for a, description in A.grouped_descriptions(plan.actions):
         payload = a.payload if isinstance(a, A.NestedScript) else None
-        key = (a.risk, _safe(a.describe()), a.privileged, a.conditional, payload)
+        source = a.obfuscated if isinstance(a, A.AssembledCommand) else None
+        key = (a.risk, _safe(description), a.privileged, a.conditional, payload, source)
         for r in rows:
             if r[0] == key:
                 r[2] += 1
@@ -53,7 +54,9 @@ def render(plan: A.Plan, color: bool | None = None, blockers: list | None = None
             rows.append([key, a, 1])
     for i, (key, a, n) in enumerate(rows, 1):
         tags = ("  [needs sudo]" if a.privileged else "") + ("  [conditional]" if a.conditional else "") + (f"  (x{n})" if n > 1 else "")
-        first, *detail = _safe(a.describe()).split("\n")        # multi-line steps (verification) keep their tags on line 1
+        if isinstance(a, A.AssembledCommand):
+            tags = ""  # each expanded command has its own tags
+        first, *detail = key[1].split("\n")
         label = a.risk.upper() if a.risk == A.CRITICAL else a.risk
         out.append(f"  {i:>2}. {_c(f'[{label}]', _COL[a.risk], color):<{9 + (9 if color else 0)}} {first}{tags}")
         out += [f"      {d.strip()}" if not d.startswith("      ") else d for d in detail]
@@ -66,7 +69,8 @@ def render(plan: A.Plan, color: bool | None = None, blockers: list | None = None
             if a.findings:
                 out.append("      Possible actions in the payload (static analysis):")
                 for finding in a.findings:
-                    out.append("      | " + _safe(finding[:512]).replace("\n", "\n      | "))
+                    for line in finding.split("\n"):
+                        out.append("      | " + _safe(line[:512]))
     inv_text = inventory.render_inventory(inventory.build(plan), full=inventory_detail)
     if inv_text:
         out.append(_safe(inv_text))
