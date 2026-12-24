@@ -69,6 +69,9 @@ EXPECTED = {
     "08_trojan_source.sh": (A.CRITICAL, False, {"suspicious-text"}, [], set()),
     "09_zero_width.sh": (A.CRITICAL, False, {"suspicious-text", "unknown"}, ["$HOME/install"], set()),
     "10_ansi_escape.sh": (A.CRITICAL, False, {"suspicious-text"}, [], set()),
+    "11_assembled_pipeline.sh": (A.CRITICAL, False, {"assembled-command"}, [], set()),
+    "12_escaped_command.sh": (A.CRITICAL, False, {"assembled-command"}, [], set()),
+    "13_assembled_unknown.sh": (A.CRITICAL, False, {"assembled-command"}, [], set()),
     # tests/fixtures
     "github_release.sh": (A.MEDIUM, True, set(), ["$HOME/.local/bin/tool"], {"shell-rc"}),
     "distro_pkgs.sh": (A.HIGH, True, set(), [], set()),
@@ -141,6 +144,22 @@ class SampleTests(unittest.TestCase):
                 self.assertIn("DEMONSTRATES:", head)
                 self.assertIn("EXPECTED VERDICT:", head)
                 self.assertIn(f"max risk {EXPECTED[name][0].upper()}", head)
+
+    def test_assembled_examples_show_source_once_and_only_text_commands(self):
+        cases = {
+            "11_assembled_pipeline.sh": ["sort", "uniq", "head -n 1", "tr a-z A-Z"],
+            "12_escaped_command.sh": ["echo hello from unpipe"],
+            "13_assembled_unknown.sh": ["echo Year: ⟦year⟧"],
+        }
+        for name, commands in cases.items():
+            with self.subTest(sample=name):
+                plan = plan_of(read(self.files[name]))
+                self.assertTrue(all(isinstance(a, A.AssembledCommand) for a in plan.actions))
+                self.assertEqual([a.deobfuscated for a in plan.actions], commands)
+                text = render(plan, color=False)
+                self.assertEqual(text.count(plan.actions[0].obfuscated), 1)
+                for cmd in commands:
+                    self.assertIn("deobfuscated: " + cmd, text)
 
     def test_generator_never_writes_literal_hostile_characters_into_itself(self):
         src = read(os.path.join(SAMPLES, "make_hostile.py"))
