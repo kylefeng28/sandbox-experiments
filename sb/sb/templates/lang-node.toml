@@ -1,0 +1,40 @@
+name = "lang-node"
+description = "Node toolchain and caches"
+[[path]]
+path = "~/.npm"
+mode = "rw"
+[[path]]
+path = "~/.cache/pnpm"
+mode = "rw"
+[[path]]
+path = "~/.nvm"
+mode = "ro"
+[[path]]
+path = "~/.local/share/fnm"
+mode = "ro"
+
+# macOS keeps caches and version-manager data under ~/Library.
+[[path]]
+path = "~/Library/Caches/npm"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Caches/pnpm"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Caches/Yarn"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/pnpm"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Application Support/fnm"
+mode = "ro"
+platform = "darwin"
+[[path]]
+path = "~/.npmrc"
+mode = "ro"
+platform = "darwin"

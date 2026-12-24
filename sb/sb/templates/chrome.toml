@@ -1,0 +1,42 @@
+name = "chrome"
+description = "Google Chrome on macOS in a seatbelt sandbox with an isolated profile (sb run -t chrome)"
+extends = ["base-chromium"]
+
+# The Mach names Chromium registers / looks up are per bundle id (rendezvous
+# server, crashpad handshake): the whole bundle-id namespace, note the trailing dot.
+mach_register = ["com.google.Chrome."]
+
+# Exec the app binary DIRECTLY: `open` would start Chrome through Launch Services,
+# outside the sandbox.  --no-sandbox is required: Chromium's own renderer sandbox
+# cannot nest inside seatbelt, the outer profile replaces it.  The profile lives in
+# a private dir ($APP_DATA = ~/Library/Application Support/sb/apps), never in your
+# real Chrome profile.  Extra args after `--` are appended.
+[launch]
+command = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+args = ["--no-sandbox", "--user-data-dir=$APP_DATA/chrome"]
+
+[[path]]
+path = "/Applications/Google Chrome.app"
+mode = "ro"
+platform = "darwin"
+[[path]]
+path = "$APP_DATA/chrome"
+mode = "rw"
+platform = "darwin"
+# crashpad database of the branded browser (only this subtree of the real profile dir)
+[[path]]
+path = "~/Library/Application Support/Google/Chrome/Crashpad"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Caches/Google/Chrome"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Caches/sb"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Preferences/com.google.Chrome.plist"
+mode = "ro"
+platform = "darwin"

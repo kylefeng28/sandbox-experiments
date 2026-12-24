@@ -1,0 +1,35 @@
+name = "edge"
+description = "Microsoft Edge on macOS in a seatbelt sandbox with an isolated profile (sb run -t edge)"
+extends = ["base-chromium"]
+
+mach_register = ["com.microsoft.edgemac."]
+
+# See chrome.toml for why: exec directly, --no-sandbox, private profile.
+[launch]
+command = "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+args = ["--no-sandbox", "--user-data-dir=$APP_DATA/edge"]
+
+[[path]]
+path = "/Applications/Microsoft Edge.app"
+mode = "ro"
+platform = "darwin"
+[[path]]
+path = "$APP_DATA/edge"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Application Support/Microsoft Edge/Crashpad"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Caches/Microsoft Edge"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Caches/sb"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Preferences/com.microsoft.edgemac.plist"
+mode = "ro"
+platform = "darwin"

@@ -1,0 +1,71 @@
+name = "base-coding-agent"
+description = "Reviewable workspace, selected Git files and disposable build caches"
+# bwrap supplies system tools. Avoid base's @PATH and git's entire config directory.
+extends = ["deny-secrets"]
+backend = "bwrap"
+nested = true
+root = "allowlist"
+net = { mode = "full" }
+
+[workspace]
+path = "$CWD"
+mode = "overlay"
+
+[env]
+allow = ["HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "COLORTERM", "TZ"]
+set = { SB_ACTIVE = "1", PATH = "/agent-bin:/usr/local/bin:/usr/bin:/bin" }
+
+[[path]]
+path = "~/.gitconfig"
+mode = "ro"
+[[path]]
+path = "~/.config/git/config"
+mode = "ro"
+[[path]]
+path = "~/.config/git/ignore"
+mode = "ro"
+[[path]]
+path = "~/.config/git/attributes"
+mode = "ro"
+
+# On Linux, let package managers take locks and populate caches without modifying the host.
+# macOS seatbelt has no overlay mode, so allow rw access.
+[[path]]
+path = "~/.cache/uv"
+mode = "overlay"
+platform = "linux"
+
+[[path]]
+path = "~/.cache/uv"
+mode = "rw"
+platform = "darwin"
+
+[[path]]
+path = "~/.cargo/registry"
+mode = "overlay"
+platform = "linux"
+
+[[path]]
+path = "~/.cargo/registry"
+mode = "rw"
+platform = "darwin"
+
+[[path]]
+path = "~/.cargo/git"
+mode = "overlay"
+platform = "linux"
+
+[[path]]
+path = "~/.cargo/git"
+mode = "rw"
+platform = "darwin"
+
+[[path]]
+path = "~/.npm/_cacache"
+mode = "overlay"
+platform = "linux"
+
+[[path]]
+path = "~/.npm/_cacache"
+mode = "rw"
+platform = "darwin"

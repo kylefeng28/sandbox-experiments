@@ -1,0 +1,35 @@
+name = "brave"
+description = "Brave Browser on macOS in a seatbelt sandbox with an isolated profile (sb run -t brave)"
+extends = ["base-chromium"]
+
+mach_register = ["com.brave.Browser."]
+
+# See chrome.toml for why: exec directly, --no-sandbox, private profile.
+[launch]
+command = "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+args = ["--no-sandbox", "--user-data-dir=$APP_DATA/brave"]
+
+[[path]]
+path = "/Applications/Brave Browser.app"
+mode = "ro"
+platform = "darwin"
+[[path]]
+path = "$APP_DATA/brave"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Application Support/BraveSoftware/Brave-Browser/Crashpad"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Caches/BraveSoftware"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Caches/sb"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Preferences/com.brave.Browser.plist"
+mode = "ro"
+platform = "darwin"

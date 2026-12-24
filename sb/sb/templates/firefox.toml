@@ -1,0 +1,35 @@
+name = "firefox"
+description = "Firefox on macOS in a seatbelt sandbox with an isolated profile (sb run -t firefox)"
+extends = ["base-macos-gui"]
+
+# Gecko child processes check in under random org.mozilla.machname.<id> Mach
+# names (without this bootstrap_check_in fails, error 1100); the crash helper
+# registers org.mozilla.crashhelper.<id> and children look up gecko-crash-server-pipe.<pid>.
+mach_register = ["org.mozilla.machname.", "org.mozilla.crashhelper.", "gecko-crash-server-pipe."]
+
+# Exec directly (not via `open`).  -no-remote: never hand off to an already running,
+# unsandboxed Firefox.  Gecko's own content sandbox cannot nest inside seatbelt, so
+# the MOZ_DISABLE_*_SANDBOX variables turn it off; the outer profile replaces it.
+[launch]
+command = "/Applications/Firefox.app/Contents/MacOS/firefox"
+args = ["-no-remote", "-profile", "$APP_DATA/firefox"]
+
+[launch.env]
+MOZ_DISABLE_CONTENT_SANDBOX = "1"
+MOZ_DISABLE_GMP_SANDBOX = "1"
+MOZ_DISABLE_RDD_SANDBOX = "1"
+MOZ_DISABLE_GPU_SANDBOX = "1"
+MOZ_DISABLE_UTILITY_SANDBOX = "1"
+
+[[path]]
+path = "/Applications/Firefox.app"
+mode = "ro"
+platform = "darwin"
+[[path]]
+path = "$APP_DATA/firefox"
+mode = "rw"
+platform = "darwin"
+[[path]]
+path = "~/Library/Preferences/org.mozilla.firefox.plist"
+mode = "ro"
+platform = "darwin"
