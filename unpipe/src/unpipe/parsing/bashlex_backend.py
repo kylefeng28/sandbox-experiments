@@ -127,7 +127,7 @@ class _Convert:
                 redirs.append(self.redirect(p))
             else:
                 self.bad(p)
-        return S.Simple(assigns, words, redirs)
+        return S.Simple(assigns, words, redirs, self.text(n))
 
     def redirect(self, p) -> S.Redir:
         fd = str(p.input) if isinstance(getattr(p, "input", None), int) else None

@@ -87,6 +87,7 @@ class Interp:
     def __init__(self, host: HostInfo, origin: str = "<stdin>", args: list | None = None):
         self.host = host
         self.inspect_payloads = True
+        self.assignment_source = ""
         self.plan = A.Plan(origin=origin, host=f"{host.os}/{host.arch} distro={host.distro} pkg={host.pkg_manager}")
         self.st = State(host=host, plan=self.plan, args=list(args or []))
         self.st.dispatch = self.dispatch
@@ -319,6 +320,14 @@ class Interp:
             st.warn("analysis step limit reached; the plan may be incomplete")
             raise Exit()
         if isinstance(n, Simple):
+            if not n.words and n.assigns and not self.assignment_source:
+                # Substitutions are parsed separately. Keep the enclosing assignment
+                # for each stage, including the original pipes, quotes and escapes.
+                self.assignment_source = n.source
+                try:
+                    return self.exec_simple(n, inp, piped_out, capture)
+                finally:
+                    self.assignment_source = ""
             return self.exec_simple(n, inp, piped_out, capture)
         if isinstance(n, Seq):
             res, outs = Res(), []
@@ -545,6 +554,29 @@ class Interp:
             base = [] if (not append or cur is MISSING) else (cur if isinstance(cur, list) else [cur])
             st.env[name] = base + items
 
+    @staticmethod
+    def _assembled(word) -> bool:
+        # A directory variable with a literal executable basename and ordinary
+        # positional forwarding ("$@") are common in installer functions.
+        if isinstance(word[-1], Lit) and "/" in word[-1].text and not word[-1].encoded:
+            return False
+        if len(word) > 1:
+            return True
+        p = word[0]
+        return (isinstance(p, CmdSub) or (isinstance(p, Lit) and p.encoded)
+                or (isinstance(p, Var) and p.name not in ("@", "*") and not p.name.isdigit()))
+
+    def _expanded_display(self, c: Cmd) -> str:
+        """Keep missing quoted variables visible without changing dispatch arguments."""
+        parts = []
+        for arg, word in zip(c.argv, c.arg_words):
+            p = word[0]
+            if (not arg and len(word) == 1 and isinstance(p, Var) and not p.op
+                    and p.name not in self.st.env and p.name.isidentifier()):
+                arg = f"{UNRES}{p.name}\u27e7"
+            parts.append(arg or "''")
+        return " ".join(parts)
+
     def exec_simple(self, node: Simple, inp: Res | None, piped_out: bool, capture: bool) -> Res:
         st = self.st
         st.dirty, st.priv = False, False
@@ -583,15 +615,19 @@ class Interp:
                     self._assign_array(w[-2].text[:-1] if not w[-2].text.endswith("+=") else w[-2].text[:-1], last)
                 else:
                     kept.append(w)
-            node = Simple(node.assigns, kept, node.redirs)
-        argv = self.expand_args(node.words)
+            node = Simple(node.assigns, kept, node.redirs, node.source)
+        argv, arg_words = [], []
+        for word in node.words:
+            fields = self.expand_args([word])
+            argv.extend(fields)
+            arg_words.extend([word] * len(fields))
         if not argv:
             return Res("")
         text_in = inp.out if inp and not inp.stream else None     # a stream carries bytes, not known text
         if text_in is None and heredoc is not None:      # here-string / heredoc feeds text filters
             text_in = heredoc
         c = Cmd(argv=argv, stdin=inp.stream if inp else None, stdin_text=text_in,
-                pipe=inp,
+                pipe=inp, source=self.assignment_source or node.source, arg_words=arg_words,
                 piped_out=piped_out, capture=capture, out_mode=mode, out_path=path, heredoc=heredoc, raw=" ".join(argv))
         return self.dispatch(c)
 
@@ -601,6 +637,9 @@ class Interp:
         st, argv = self.st, c.argv
         mode = c.out_mode
         name = argv[0]
+        if c.arg_words and name and UNRES not in name and self._assembled(c.arg_words[0]):
+            display = self._expanded_display(c)
+            st.add(A.AssembledCommand(obfuscated=c.source, deobfuscated=display, conditional=UNRES in display))
         if name in st.funcs:
             return self.call_func(name, argv[1:], c)
         if c.pipe is not None and posixpath.basename(name) in SHELLS and c.heredoc is None:
@@ -642,7 +681,12 @@ class Interp:
         elif text is not None and c.out_mode == "discard" and c.out_path == "&2":
             if len(st.plan.messages) < MAX_MESSAGES and text.strip() and text.strip() not in st.plan.messages:
                 st.plan.messages.append(text.strip())
-        return Res(None, 0, preview=text) if self.st.dirty else Res(text, 0)
+        result = Res(None, 0, preview=text) if self.st.dirty else Res(text, 0)
+        if c.piped_out and c.argv[0] in ("printf", "echo"):
+            if (any(self._assembled(w) for w in c.arg_words[1:]) or re.search(r"\\[0-7xuU]", c.raw)
+                    or (c.argv[0] == "printf" and c.argv[1].count("%s") > 1)):
+                result.assembled_source = c.source
+        return result
 
     def b_echo(self, c):
         args = c.argv[1:]
@@ -831,6 +875,9 @@ class Interp:
                                 payload=c.pipe.preview if partial else c.stdin_text)
         action.risk = A.CRITICAL
         self.st.add(action)
+        if inspect and c.pipe.assembled_source and action.payload:
+            self.st.add(A.AssembledCommand(obfuscated=c.pipe.assembled_source,
+                                           deobfuscated=action.payload.rstrip("\n"), conditional=partial))
         if not (inspect and self.inspect_payloads and action.payload and not partial and len(action.payload) <= 65536):
             return
         child = Interp(self.host)
@@ -840,7 +887,9 @@ class Interp:
             child._run_guarded(parse(action.payload))
         except ParseError as e:
             action.findings.append(f"Could not parse payload: {e}")
-        action.findings.extend(a.describe() for a in child.plan.actions[:20])
+        for a in child.plan.actions[:20]:
+            prefix = "[CRITICAL] " if a.risk == A.CRITICAL else ""
+            action.findings.append(prefix + a.describe())
 
     def b_shell(self, c):
         st = self.st

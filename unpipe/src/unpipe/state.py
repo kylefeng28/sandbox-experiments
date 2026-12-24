@@ -28,6 +28,7 @@ class Res:
     rc: int | None = 0
     stream: Stream | None = None
     preview: str | None = None  # partial text for display only, never input to filters
+    assembled_source: str = ""  # report only if this output becomes shell input
 
 
 @dataclass
@@ -42,6 +43,8 @@ class Cmd:
     heredoc: str | None = None
     raw: str = ""
     pipe: Res | None = None  # present even when the upstream output is unknown
+    source: str = ""
+    arg_words: list = field(default_factory=list)  # original word for each expanded argument
 
 
 @dataclass

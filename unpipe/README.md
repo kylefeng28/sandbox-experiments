@@ -237,6 +237,27 @@ Checksum and signature checks are first-class plan steps, shown with *where each
   At run time the executor logs the key fingerprint, the signer (`good signature from …`, `signed by key …`), and for checksums
   both the expected and the actual digest, and it refuses a signature made by a different key than the one the plan showed.
 
+## Obfuscated and assembled commands
+
+When a script builds a command name from variables, substitutions, quoted fragments or numeric
+escapes, unpipe records a **CRITICAL** blocker even without a pipe to a shell. A simple alias
+like `tool=echo` followed by `"$tool" hello` also triggers this conservative check. Ordinary
+variable arguments, positional forwarding and directory prefixes such as `"$HOME/bin/tool"`
+do not trigger it by themselves.
+
+Each resolved stage inside a command substitution shows its enclosing assignment. For example,
+if `tool` resolves to `echo`, the report can show
+
+```text
+[CRITICAL] found obfuscated/assembled command:
+      obfuscated: result=$(printf '%s' hello | "${tool}" "$value")
+      deobfuscated: echo ⟦value⟧
+```
+
+The expanded line is a display of arguments. Missing quoted variables and unresolved values
+appear as `⟦name⟧`. The JSON action `assembled-command` includes both `obfuscated` and
+`deobfuscated` in full. The normal action analysis continues alongside this warning.
+
 ## Piped shell payloads
 
 A pipeline into a shell such as `sh`, `bash`, or `/bin/zsh` is **CRITICAL** and blocks native execution,

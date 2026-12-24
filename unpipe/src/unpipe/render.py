@@ -54,7 +54,8 @@ def render(plan: A.Plan, color: bool | None = None, blockers: list | None = None
     for i, (key, a, n) in enumerate(rows, 1):
         tags = ("  [needs sudo]" if a.privileged else "") + ("  [conditional]" if a.conditional else "") + (f"  (x{n})" if n > 1 else "")
         first, *detail = _safe(a.describe()).split("\n")        # multi-line steps (verification) keep their tags on line 1
-        out.append(f"  {i:>2}. {_c(f'[{a.risk}]', _COL[a.risk], color):<{9 + (9 if color else 0)}} {first}{tags}")
+        label = a.risk.upper() if a.risk == A.CRITICAL else a.risk
+        out.append(f"  {i:>2}. {_c(f'[{label}]', _COL[a.risk], color):<{9 + (9 if color else 0)}} {first}{tags}")
         out += [f"      {d.strip()}" if not d.startswith("      ") else d for d in detail]
         if isinstance(a, A.NestedScript) and a.shell and a.payload is not None:
             out.append("      Payload preview (untrusted):")
@@ -75,6 +76,11 @@ def render(plan: A.Plan, color: bool | None = None, blockers: list | None = None
         out += ["", "Cannot be executed automatically (review by hand):"]
         seen = set()
         for a in blockers:
+            if isinstance(a, A.AssembledCommand):
+                if a.kind not in seen:
+                    out.append("  x obfuscated/assembled commands (see expanded commands above)")
+                    seen.add(a.kind)
+                continue
             line = f"  x {_safe(a.describe())}" + (" -- depends on a value that could not be resolved" if a.conditional else "")
             if line not in seen:
                 seen.add(line)

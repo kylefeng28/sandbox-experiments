@@ -16,6 +16,7 @@ class ParseError(Exception):
 class Lit:
     text: str
     quoted: bool = False
+    encoded: bool = False
 
 
 @dataclass
@@ -91,6 +92,7 @@ class Simple:
     assigns: list                 # [(name, Word)]
     words: list                   # [Word]
     redirs: list
+    source: str = field(default="", compare=False, repr=False)
 
 
 @dataclass
@@ -191,7 +193,7 @@ class Lexer:
         self.tokens: list = []          # ('word', Word) | ('op', str) | ('nl',) | ('redir', op, fd, Heredoc|None)
         self.pending: list[Heredoc] = []
         self.dbl = False                # inside [[ ... ]]: (, ), |, <, > are ordinary word characters
-        self.pos: list[int] = []        # source offset of each token (for error messages)
+        self.pos: list[int] = []        # exclusive end offset of each token
 
     def run(self) -> list:
         s, n = self.s, len(self.s)
@@ -426,7 +428,8 @@ class Lexer:
                 raise ParseError("unterminated $'")
             txt = s[self.i + 2:j]
             self.i = j + 1
-            return Lit(txt.encode().decode("unicode_escape", "ignore"), True)
+            return Lit(txt.encode().decode("unicode_escape", "ignore"), True,
+                       encoded=bool(re.search(r"\\[0-7xuU]", txt)))
         if nxt and (nxt.isalpha() or nxt == "_"):
             j = self.i + 1
             while j < len(s) and (s[j].isalnum() or s[j] == "_"):
@@ -736,6 +739,7 @@ class Parser:
         return self._with_redirs(Loop(kind, var, items, cond, body))
 
     def parse_simple(self) -> Simple:
+        start = self.tpos[self.p - 1] if self.tpos and self.p else 0
         assigns, words, redirs = [], [], []
         in_dbl = False
         while True:
@@ -789,7 +793,8 @@ class Parser:
             words.append(w)
         if not (assigns or words or redirs):
             raise ParseError(f"unexpected token {self.peek()!r}")
-        return Simple(assigns, words, redirs)
+        source = self.src[start:self.tpos[self.p - 1]].strip() if self.tpos else ""
+        return Simple(assigns, words, redirs, source)
 
 
 def lex_word(text: str) -> Word:

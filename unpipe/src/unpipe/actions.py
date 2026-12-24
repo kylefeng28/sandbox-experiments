@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
+from .textscan import escape_char
+
 LOW, MEDIUM, HIGH, CRITICAL = "low", "medium", "high", "critical"
 RISK_ORDER = {LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3}     # CRITICAL: never executable, always a blocker
 
@@ -282,6 +284,24 @@ class RunBinary(Action):
 
     def describe(self):
         return "execute " + " ".join(self.argv)
+
+
+@dataclass
+class AssembledCommand(Action):
+    kind = "assembled-command"
+    risk = CRITICAL
+    executable = False
+    obfuscated: str = ""
+    deobfuscated: str = ""
+
+    def describe(self):
+        def line(value):
+            visible = "".join(ch if ch.isprintable() else escape_char(ch) for ch in value[:4096])
+            return visible + (" ... (full text in --json)" if len(value) > 4096 else "")
+
+        return ("found obfuscated/assembled command:\n"
+                f"      obfuscated: {line(self.obfuscated)}\n"
+                f"      deobfuscated: {line(self.deobfuscated)}")
 
 
 @dataclass

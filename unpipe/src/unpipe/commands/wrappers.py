@@ -35,6 +35,9 @@ def run_inner(st: State, c: Cmd, argv: list, *, priv: bool = False, dirty: bool 
     inner = Cmd(argv=list(argv), stdin=c.stdin, stdin_text=c.stdin_text, piped_out=c.piped_out, capture=c.capture,
                 pipe=c.pipe,
                 out_mode=c.out_mode, out_path=c.out_path, heredoc=c.heredoc, raw=" ".join(argv))
+    if argv and c.arg_words and c.argv[-len(argv):] == argv:
+        inner.source = c.source
+        inner.arg_words = c.arg_words[-len(argv):]
     n0 = len(st.plan.actions)
     saved = (st.priv, st.dirty, dict(st.env), st.cwd)
     st.priv = st.priv or priv

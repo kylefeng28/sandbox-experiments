@@ -176,6 +176,8 @@ def _unsafe_fallback(ns, src, plan, blockers, note_run) -> int:
     if plan.max_risk == A.CRITICAL:
         bar = "!" * 78
         print(f"\n{bar}")
+        if any(isinstance(a, A.AssembledCommand) for a in plan.actions):
+            print("!! CRITICAL: the script constructs command names from obfuscated or assembled inputs.")
         if any(isinstance(a, A.NestedScript) and a.shell for a in plan.actions):
             print("!! CRITICAL: piped input can run arbitrary shell commands with your privileges.")
         if any(isinstance(a, A.SuspiciousText) and a.risk == A.CRITICAL for a in plan.actions):
