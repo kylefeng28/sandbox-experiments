@@ -72,6 +72,8 @@ EXPECTED = {
     "11_assembled_pipeline.sh": (A.CRITICAL, False, {"assembled-command"}, [], set()),
     "12_escaped_command.sh": (A.CRITICAL, False, {"assembled-command"}, [], set()),
     "13_assembled_unknown.sh": (A.CRITICAL, False, {"assembled-command"}, [], set()),
+    "14_rickroll_minimal.sh": (A.HIGH, False, {"unknown"}, [], set()),
+    "15_rickroll_obfuscated.sh": (A.CRITICAL, False, {"assembled-command", "unknown"}, [], set()),
     # tests/fixtures
     "github_release.sh": (A.MEDIUM, True, set(), ["$HOME/.local/bin/tool"], {"shell-rc"}),
     "distro_pkgs.sh": (A.HIGH, True, set(), [], set()),
@@ -160,6 +162,19 @@ class SampleTests(unittest.TestCase):
                 self.assertEqual(text.count(plan.actions[0].obfuscated), 1)
                 for cmd in commands:
                     self.assertIn("deobfuscated: " + cmd, text)
+
+    def test_rickroll_pair_resolves_to_the_same_actions(self):
+        plain = read(self.files["14_rickroll_minimal.sh"])
+        encoded = read(self.files["15_rickroll_obfuscated.sh"])
+        for src in (plain, encoded):
+            self.assertEqual(next(line for line in src.splitlines() if line and not line.startswith("#")), "set -n")
+        for literal in ("curl", "keroserene.net", "astley80.full.bz2", "afplay", "aplay"):
+            self.assertNotIn(literal, encoded)
+        actions = plan_of(encoded).actions
+        commands = [a.deobfuscated.split()[0] for a in actions if isinstance(a, A.AssembledCommand)]
+        self.assertEqual(commands, ["curl", "afplay", "aplay", "curl"])
+        self.assertEqual([a.to_dict() for a in actions if not isinstance(a, A.AssembledCommand)],
+                         [a.to_dict() for a in plan_of(plain).actions])
 
     def test_generator_never_writes_literal_hostile_characters_into_itself(self):
         src = read(os.path.join(SAMPLES, "make_hostile.py"))

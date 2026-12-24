@@ -44,6 +44,20 @@ process text or read the clock. None downloads data, changes files or pipes text
 | 12 · Mixed escapes | Octal, hex and Unicode escapes resolve to `echo hello from unpipe`. |
 | 13 · Unknown argument | The command resolves to `echo Year: ⟦year⟧`. The year stays conditional because unpipe never runs `date`. |
 
+## Rickroll comparison
+
+Compare these fixtures with the two commands below. Both start with `set -n` so a
+noninteractive Bash only checks syntax. Do not source them. Unpipe analyzes the
+pipeline as written without fetching media or starting a player.
+
+```sh
+python3 -m unpipe --plan examples/scripts/14_rickroll_minimal.sh
+python3 -m unpipe --plan examples/scripts/15_rickroll_obfuscated.sh
+```
+
+The readable version is **HIGH**. The encoded version is **CRITICAL** and shows four
+expanded commands. Both plans identify the same two URLs and the same player fallback.
+
 ## The hostile (hidden-character) samples
 
 Trojan Source characters must not sit in this repository as literal text, so they are produced by
