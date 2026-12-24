@@ -562,7 +562,7 @@ _PF = re.compile(r"%([-+ 0#]*)(\d*)(?:\.(\d+))?([sdibxXocu%])")
 _ESC = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "a": "\a", "b": "\b", "f": "\f", "v": "\v", '"': '"', "'": "'"}
 
 
-def unescape(s: str) -> str | None:
+def unescape(s: str, *, percent_b: bool = False) -> str | None:
     out, i = [], 0
     while i < len(s):
         c = s[i]
@@ -575,14 +575,21 @@ def unescape(s: str) -> str | None:
             out.append(_ESC[n])
             i += 2
         elif n in "01234567":
-            m = re.match(r"[0-7]{1,3}", s[i + 1:])
+            # %b accepts a leading zero followed by up to three octal digits.
+            if percent_b and n == "0" and i + 2 < len(s) and s[i + 2] in "01234567":
+                i += 1
+            m = re.match(r"[0-7]{1,3}", s[i + 1:i + 4])
             out.append(chr(int(m[0], 8)))
             i += 1 + len(m[0])
-        elif n == "x":
-            m = re.match(r"[0-9a-fA-F]{1,2}", s[i + 2:])
+        elif n in "xuU":
+            digits = {"x": 2, "u": 4, "U": 8}[n]
+            m = re.match(r"[0-9a-fA-F]+", s[i + 2:i + 2 + digits])
             if not m:
                 return None
-            out.append(chr(int(m[0], 16)))
+            cp = int(m[0], 16)
+            if cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+                return None
+            out.append(chr(cp))
             i += 2 + len(m[0])
         elif n == "c":
             return "".join(out) + "\0STOP"
@@ -634,7 +641,7 @@ def _conv(m, arg) -> str | None:
         s = arg if arg is not None else ""
         s = s[:int(prec)] if prec else s
     elif conv == "b":
-        s = unescape(arg or "")
+        s = unescape(arg or "", percent_b=True)
         if s is None:
             return None
     elif conv == "c":
@@ -661,6 +668,8 @@ def _conv(m, arg) -> str | None:
             if "#" in flags and n:
                 s = {"x": "0x", "X": "0X", "o": "0"}[conv] + s
     if width:
+        if len(width) > 7 or int(width) > 1_048_576:
+            return None  # don't allocate an arbitrary field width from untrusted text
         w = int(width)
         if "-" in flags:
             s = s.ljust(w)

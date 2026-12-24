@@ -127,6 +127,14 @@ class CliTests(unittest.TestCase):
         rc, _, _, asked = self.run_cli(["--run", "-y", self.script], stdout_tty=True, answer="n\n")
         self.assertEqual((rc, len(asked), self.shell_runs), (3, 1, []))
 
+    def test_shell_pipe_requires_critical_confirmation(self):
+        rc, out, _, asked = self.run_cli(["--run", "-y", "-"], stdin_text="echo hello | zsh\n",
+                                       stdout_tty=True, answer="y\n")
+        self.assertEqual((rc, self.shell_runs), (3, []))
+        self.assertIn("run anyway", asked[-1])
+        self.assertIn("arbitrary shell commands", out)
+        self.assertNotIn("hidden characters", out)
+
     def test_dry_run_never_falls_back_to_a_shell(self):
         with open(self.script, "w") as f:
             f.write(BAD)

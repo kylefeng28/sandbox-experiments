@@ -237,6 +237,22 @@ Checksum and signature checks are first-class plan steps, shown with *where each
   At run time the executor logs the key fingerprint, the signer (`good signature from …`, `signed by key …`), and for checksums
   both the expected and the actual digest, and it refuses a signature made by a different key than the one the plan showed.
 
+## Piped shell payloads
+
+A pipeline into a shell such as `sh`, `bash`, or `/bin/zsh` is **CRITICAL** and blocks native execution,
+including through `env` and `sudo`. The unsafe fallback requires typing `run anyway`.
+
+Use `unpipe --plan suspect.txt` on a saved script. The report previews up to 4,096 characters of
+piped text, escapes terminal controls and marks unresolved fragments. For example, the literal
+`printf '\143\165\162\154'` decodes to `curl`. The analyzer also understands hex and Unicode
+escapes (`\xHH`, `\uHHHH`, `\UHHHHHHHH`). When the input comes from a download, the plan shows
+the source URL without fetching the payload.
+
+For known shell input up to 65,536 characters, unpipe inspects one layer and lists up to 20 possible
+actions separately from executable steps. Shell dialects and runtime values can change the result.
+`--json` includes the full recovered `payload` (null for unknown input), `partial`, `shell`, and `findings`.
+Treat reports as sensitive because decoded text may contain credentials.
+
 ## Hidden and lookalike characters
 
 Before parsing (so it also works on scripts that don't parse), unpipe scans the raw text for characters that make

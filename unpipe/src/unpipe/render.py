@@ -29,7 +29,9 @@ def render(plan: A.Plan, color: bool | None = None, blockers: list | None = None
            f"  script:  sha256 {plan.sha256}",
            f"  risk:    {_c(plan.max_risk.upper(), _COL[plan.max_risk], color)}"
            f"   executable: {'yes' if not blockers else 'NO'}", ""]
-    if plan.max_risk == A.CRITICAL:
+    if any(isinstance(a, A.NestedScript) and a.shell for a in plan.actions):
+        out += [_c("!!! CRITICAL: piped input can run arbitrary shell commands. Do not run it.", "1;97;41", color), ""]
+    if any(isinstance(a, A.SuspiciousText) and a.risk == A.CRITICAL for a in plan.actions):
         out += [_c("!!! CRITICAL: the script text contains invisible, bidirectional or control characters. What you read here or in an", "1;97;41", color),
                 _c("!!! editor is NOT necessarily what a shell would run (\"Trojan Source\"). Do not run it. Findings are listed below.", "1;97;41", color), ""]
     if plan.messages:
@@ -41,7 +43,8 @@ def render(plan: A.Plan, color: bool | None = None, blockers: list | None = None
         out.append("  (nothing)")
     rows = []   # collapse identical consecutive-or-repeated steps: "(x5)"
     for a in plan.actions:
-        key = (a.risk, _safe(a.describe()), a.privileged, a.conditional)
+        payload = a.payload if isinstance(a, A.NestedScript) else None
+        key = (a.risk, _safe(a.describe()), a.privileged, a.conditional, payload)
         for r in rows:
             if r[0] == key:
                 r[2] += 1
@@ -53,6 +56,16 @@ def render(plan: A.Plan, color: bool | None = None, blockers: list | None = None
         first, *detail = _safe(a.describe()).split("\n")        # multi-line steps (verification) keep their tags on line 1
         out.append(f"  {i:>2}. {_c(f'[{a.risk}]', _COL[a.risk], color):<{9 + (9 if color else 0)}} {first}{tags}")
         out += [f"      {d.strip()}" if not d.startswith("      ") else d for d in detail]
+        if isinstance(a, A.NestedScript) and a.shell and a.payload is not None:
+            out.append("      Payload preview (untrusted):")
+            for line in a.payload[:4096].split("\n"):
+                out.append("      | " + _safe(line))
+            if len(a.payload) > 4096:
+                out.append("      ... preview truncated (full text in --json)")
+            if a.findings:
+                out.append("      Possible actions in the payload (static analysis):")
+                for finding in a.findings:
+                    out.append("      | " + _safe(finding[:512]).replace("\n", "\n      | "))
     inv_text = inventory.render_inventory(inventory.build(plan), full=inventory_detail)
     if inv_text:
         out.append(_safe(inv_text))

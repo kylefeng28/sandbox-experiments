@@ -33,6 +33,7 @@ def run_inner(st: State, c: Cmd, argv: list, *, priv: bool = False, dirty: bool 
               cwd: str | None = None) -> Res:
     """Analyze `argv` as a command of its own. The wrapper's stdin/stdout plumbing is passed on to it."""
     inner = Cmd(argv=list(argv), stdin=c.stdin, stdin_text=c.stdin_text, piped_out=c.piped_out, capture=c.capture,
+                pipe=c.pipe,
                 out_mode=c.out_mode, out_path=c.out_path, heredoc=c.heredoc, raw=" ".join(argv))
     n0 = len(st.plan.actions)
     saved = (st.priv, st.dirty, dict(st.env), st.cwd)
@@ -48,7 +49,8 @@ def run_inner(st: State, c: Cmd, argv: list, *, priv: bool = False, dirty: bool 
         st.priv, st.dirty, st.env, st.cwd = saved
     if priv:
         for a in st.plan.actions[n0:]:
-            a.risk = A.HIGH
+            if a.risk != A.CRITICAL:
+                a.risk = A.HIGH
             a.privileged = True
     return res
 

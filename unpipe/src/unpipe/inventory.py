@@ -373,6 +373,8 @@ class _Builder:
             self._add(self.inv.reads, a.argv[0], "execute", a)
 
     def _NestedScript(self, a):
+        if a.shell and not a.source:
+            return
         src = a.source or ""
         if src.startswith(("http://", "https://")):
             self.inv.network_sources.append(NetUse(src, self.step, "script", "<shell>"))

@@ -7,6 +7,7 @@ two plans are directly comparable even if unpipe itself has improved since the o
 from __future__ import annotations
 
 import difflib
+import hashlib
 import re
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
@@ -64,6 +65,8 @@ def steps(plan: A.Plan) -> list:
     out = []
     for a in plan.actions:
         first, *rest = a.describe().split("\n")
+        if isinstance(a, A.NestedScript) and a.payload is not None:
+            rest.append("payload sha256 " + hashlib.sha256(a.payload.encode()).hexdigest())
         tags = ("  [conditional]" if a.conditional else "") + ("  [needs sudo]" if a.privileged else "")
         out.append("\n".join([first.strip() + tags] + [r.strip() for r in rest]))
     return out

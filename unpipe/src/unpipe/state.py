@@ -27,6 +27,7 @@ class Res:
     out: str | None = ""
     rc: int | None = 0
     stream: Stream | None = None
+    preview: str | None = None  # partial text for display only, never input to filters
 
 
 @dataclass
@@ -40,6 +41,7 @@ class Cmd:
     out_path: str | None = None
     heredoc: str | None = None
     raw: str = ""
+    pipe: Res | None = None  # present even when the upstream output is unknown
 
 
 @dataclass

@@ -290,8 +290,16 @@ class NestedScript(Action):
     risk = HIGH
     executable = False
     source: str = ""
+    shell: str = ""
+    payload: str | None = None
+    partial: bool = False
+    findings: list[str] = field(default_factory=list)
 
     def describe(self):
+        if self.shell:
+            origin = f" from {self.source}" if self.source else ""
+            status = "unknown" if self.payload is None else "partial" if self.partial else "decoded"
+            return f"pipes {status} payload{origin} into {self.shell}"
         return f"runs another script: {self.source}"
 
 

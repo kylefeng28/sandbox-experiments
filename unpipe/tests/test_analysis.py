@@ -83,7 +83,7 @@ class DistroTests(unittest.TestCase):
 class HostileTests(unittest.TestCase):
     def test_every_hostile_line_blocks_execution(self):
         p = plan("hostile.sh")
-        self.assertEqual(p.max_risk, A.HIGH)
+        self.assertEqual(p.max_risk, A.CRITICAL)
         self.assertFalse(p.executable)
         descs = " | ".join(a.describe() for a in p.blockers())
         for needle in ("evil.example/payload.sh", "sends data", "python3", "/tmp/x"):

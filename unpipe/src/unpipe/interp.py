@@ -86,6 +86,7 @@ def _tri_or(vals):
 class Interp:
     def __init__(self, host: HostInfo, origin: str = "<stdin>", args: list | None = None):
         self.host = host
+        self.inspect_payloads = True
         self.plan = A.Plan(origin=origin, host=f"{host.os}/{host.arch} distro={host.distro} pkg={host.pkg_manager}")
         self.st = State(host=host, plan=self.plan, args=list(args or []))
         self.st.dispatch = self.dispatch
@@ -369,10 +370,10 @@ class Interp:
             if n.subshell:
                 saved = (dict(st.env), st.cwd, list(st.args))
                 try:
-                    return self.exec_node(n.body, capture=capture)
+                    return self.exec_node(n.body, capture=capture or piped_out)
                 finally:
                     st.env, st.cwd, st.args = saved
-            return self.exec_node(n.body, capture=capture)
+            return self.exec_node(n.body, capture=capture or piped_out)
         raise ParseError(f"unhandled node {type(n).__name__}")
 
     def _maybe(self, node, capture) -> Res:
@@ -590,6 +591,7 @@ class Interp:
         if text_in is None and heredoc is not None:      # here-string / heredoc feeds text filters
             text_in = heredoc
         c = Cmd(argv=argv, stdin=inp.stream if inp else None, stdin_text=text_in,
+                pipe=inp,
                 piped_out=piped_out, capture=capture, out_mode=mode, out_path=path, heredoc=heredoc, raw=" ".join(argv))
         return self.dispatch(c)
 
@@ -601,7 +603,9 @@ class Interp:
         name = argv[0]
         if name in st.funcs:
             return self.call_func(name, argv[1:], c)
-        if name in self.builtins:
+        if c.pipe is not None and posixpath.basename(name) in SHELLS and c.heredoc is None:
+            res = self.b_shell(c)
+        elif name in self.builtins:
             res = self.builtins[name](c)
         elif name in C.HANDLERS:
             res = C.HANDLERS[name](st, c)
@@ -638,7 +642,7 @@ class Interp:
         elif text is not None and c.out_mode == "discard" and c.out_path == "&2":
             if len(st.plan.messages) < MAX_MESSAGES and text.strip() and text.strip() not in st.plan.messages:
                 st.plan.messages.append(text.strip())
-        return Res(None if self.st.dirty else text, 0)
+        return Res(None, 0, preview=text) if self.st.dirty else Res(text, 0)
 
     def b_echo(self, c):
         args = c.argv[1:]
@@ -819,16 +823,35 @@ class Interp:
         finally:
             st.depth -= 1
 
+    def _shell_pipe(self, c: Cmd, inspect: bool):
+        # Record the blocker before inspecting any bytes. A child plan is evidence only.
+        source = (c.stdin.src or c.stdin.path) if c.stdin else ""
+        partial = c.pipe.preview is not None
+        action = A.NestedScript(shell=c.argv[0], source=source, partial=partial, conditional=partial,
+                                payload=c.pipe.preview if partial else c.stdin_text)
+        action.risk = A.CRITICAL
+        self.st.add(action)
+        if not (inspect and self.inspect_payloads and action.payload and not partial and len(action.payload) <= 65536):
+            return
+        child = Interp(self.host)
+        child.inspect_payloads = False
+        child._scan_text(action.payload)
+        try:
+            child._run_guarded(parse(action.payload))
+        except ParseError as e:
+            action.findings.append(f"Could not parse payload: {e}")
+        action.findings.extend(a.describe() for a in child.plan.actions[:20])
+
     def b_shell(self, c):
         st = self.st
         args = c.argv[1:]
-        if "-c" in args or any(re.fullmatch(r"-[a-z]*c[a-z]*", a) for a in args):
-            i = next(i for i, a in enumerate(args) if re.fullmatch(r"-[a-z]*c[a-z]*", a))
-            if i + 1 < len(args):
-                return self._inline(c, args[i + 1])
-        if c.stdin is not None:
-            st.add(A.NestedScript(source=c.stdin.src or "piped data"))
-            return Res(None, None)
+        i = next((i for i, a in enumerate(args) if re.fullmatch(r"-[a-z]*c[a-z]*", a)), None)
+        if c.pipe is not None and c.heredoc is None:
+            self._shell_pipe(c, inspect=i is None)
+            if i is None:
+                return Res(None, None)
+        if i is not None and i + 1 < len(args):
+            return self._inline(c, args[i + 1])
         if c.heredoc is not None:
             return self._inline(c, c.heredoc)
         st.add(A.NestedScript(source=c.raw))
