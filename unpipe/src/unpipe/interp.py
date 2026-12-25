@@ -11,13 +11,14 @@ import re
 
 from . import actions as A
 from . import commands as C
+from . import construction as build
 from . import textscan
 from .commands import posixtext
 from .hostinfo import HostInfo
 from .shparse import (AndOr, Arith, ArrayLit, Case, CmdSub, Simple, FuncDef, Group, If, Lexer, Lit, Loop,
                       ParseError, Pipeline, Seq, Unk, Var, render_word)
 from .parsing import parse
-from .state import LATE_VARS, MISSING, UNRES, Cmd, Res, State, Stream
+from .state import LATE_VARS, MISSING, UNRES, Cmd, Construction, Res, State, Stream
 
 MAX_STEPS = 20000
 MAX_MESSAGES = 30
@@ -197,7 +198,7 @@ class Interp:
             if (unset_or_empty if op[0] == ":" else v is MISSING):
                 val = self.expand_str(p.arg or [])
                 if op in (":=", "=") and val is not None:
-                    st.env[name] = val
+                    st.env[name] = build.assigned(val)
                 return val
             return v
         if op in (":+", "+"):
@@ -212,7 +213,7 @@ class Interp:
         return {"#": lambda: _strip_prefix(v, pat, False), "##": lambda: _strip_prefix(v, pat, True),
                 "%": lambda: _strip_suffix(v, pat, False), "%%": lambda: _strip_suffix(v, pat, True)}[op]()
 
-    def capture(self, script: str) -> str | None:
+    def capture(self, script: str, fallback: str | None = None) -> str | None:
         st = self.st
         try:
             tree = parse(script)
@@ -225,21 +226,22 @@ class Interp:
             res = Res(None, None)
         self.cap_rc = res.rc
         st.env, st.cwd, st.args, st.dirty, st.priv = saved[0], saved[1], saved[2], saved[3], saved[4]
-        return None if res.out is None else res.out.rstrip("\n")
+        value = fallback if res.out is None else res.out.rstrip("\n")
+        return None if value is None else build.tracked(value, res.construction)
 
     def _pieces(self, word) -> list:
         """[(text, splittable)] -- marks st.dirty if anything was unresolved."""
         out = []
         for p in word:
             if isinstance(p, Lit):
-                out.append((p.text, False))
+                out.append((build.tracked(p.text, Construction(disguised=True)) if p.encoded else p.text, False))
                 continue
             if isinstance(p, Var):
                 v, split = self.var(p), not p.quoted
                 fallback = f"{UNRES}{p.name}\u27e7"
             elif isinstance(p, CmdSub):
-                v, split = self.capture(p.script), not p.quoted
                 fallback = f"{UNRES}$({'\u2423'.join(p.script.split())[:40]})\u27e7"   # no whitespace: must survive word splitting
+                v, split = self.capture(p.script, fallback), not p.quoted
             elif isinstance(p, ArrayLit):
                 v, split, fallback = None, False, f"{UNRES}(array)\u27e7"
             else:
@@ -267,7 +269,7 @@ class Interp:
 
     def expand_str(self, word) -> str:
         """Expand without word splitting. Returns None only via var() internals; callers use st.dirty."""
-        return "".join(t for t, _ in self._pieces(word))
+        return build.joined([t for t, _ in self._pieces(word)])
 
     def expand_args(self, words) -> list:
         args = []
@@ -294,13 +296,13 @@ class Interp:
                 for seg in re.split(r"(\s+)", text):
                     if seg.isspace():
                         if cur or has:
-                            fields.append("".join(cur))
+                            fields.append(build.joined(cur))
                         cur, has = [], False
                     elif seg:
-                        cur.append(seg)
+                        cur.append(build.tracked(seg, build.origin(text)))
                         has = True
             if cur or has:
-                fields.append("".join(cur))
+                fields.append(build.joined(cur))
             args.extend(fields)
         return args
 
@@ -331,11 +333,15 @@ class Interp:
             return self.exec_simple(n, inp, piped_out, capture)
         if isinstance(n, Seq):
             res, outs = Res(), []
+            construction = Construction()
             for it in n.items:
                 res = self.exec_node(it, capture=capture)
+                if res.out != "":
+                    construction = construction.merge(res.construction)
                 st.last_rc = res.rc
                 outs.append(res.out)
             res.out = None if any(o is None for o in outs) else "".join(outs)
+            res.construction = construction
             return res
         if isinstance(n, Pipeline):
             prev, res = None, Res()
@@ -359,7 +365,8 @@ class Interp:
                     r2 = self.exec_node(node, capture=capture)
                 else:
                     continue
-                res = Res(None if out is None or r2.out is None else out + r2.out, r2.rc)
+                res = Res(None if out is None or r2.out is None else out + r2.out, r2.rc,
+                          construction=res.construction.merge(r2.construction))
                 out = res.out
             return res
         if isinstance(n, If):
@@ -388,7 +395,7 @@ class Interp:
     def _maybe(self, node, capture) -> Res:
         res = []
         self.alternatives([lambda: res.append(self.exec_node(node, capture=capture))], optional=True)
-        return Res(None, None) if not res else Res(res[0].out, None)
+        return Res(None, None) if not res else Res(res[0].out, None, construction=res[0].construction)
 
     def alternatives(self, fns: list, optional: bool = False):
         """Run undecidable branches; actions inside are marked conditional; env is merged."""
@@ -416,7 +423,13 @@ class Interp:
         merged = {}
         for k in keys:
             vals = [e.get(k, MISSING) for e, _ in outcomes]
-            merged[k] = vals[0] if all(v == vals[0] for v in vals) else None
+            value = vals[0] if all(v == vals[0] for v in vals) else None
+            if isinstance(value, str):
+                info = build.origin(value)
+                for other in vals[1:]:
+                    info = info.merge(build.origin(other))
+                value = build.tracked(value, info)
+            merged[k] = value
         st.env = {k: v for k, v in merged.items() if v is not MISSING}
         st.cwd = outcomes[0][1] if all(c == outcomes[0][1] for _, c in outcomes) else base[1]
 
@@ -554,18 +567,6 @@ class Interp:
             base = [] if (not append or cur is MISSING) else (cur if isinstance(cur, list) else [cur])
             st.env[name] = base + items
 
-    @staticmethod
-    def _assembled(word) -> bool:
-        # A directory variable with a literal executable basename and ordinary
-        # positional forwarding ("$@") are common in installer functions.
-        if isinstance(word[-1], Lit) and "/" in word[-1].text and not word[-1].encoded:
-            return False
-        if len(word) > 1:
-            return True
-        p = word[0]
-        return (isinstance(p, CmdSub) or (isinstance(p, Lit) and p.encoded)
-                or (isinstance(p, Var) and p.name not in ("@", "*") and not p.name.isdigit()))
-
     def _expanded_display(self, c: Cmd) -> str:
         """Keep missing quoted variables visible without changing dispatch arguments."""
         parts = []
@@ -596,13 +597,14 @@ class Interp:
                     st.origins[name.rstrip("+")] = origin
                 if name.endswith("+"):               # name+=value
                     name, cur = name[:-1], st.env.get(name[:-1], "")
-                    val = None if cur is None else cur + val      # markers in either side keep it tainted
-                    st.env[name] = val
+                    val = None if cur is None else build.joined([cur, val])
+                    # Appending more flags does not add another alias to the command name.
+                    st.env[name] = build.assigned(val) if cur == "" else val
                     continue
                 if (st.dirty and val.startswith(UNRES) and val.endswith("\u27e7") and val.count(UNRES) == 1
                         and not val.startswith(UNRES + "sha256:")):
-                    val = f"{UNRES}{name}\u27e7"       # wholly unknown: label it by variable name
-                st.env[name] = val      # a partly unknown value keeps its known text; ⟦…⟧ marks the rest
+                    val = build.tracked(f"{UNRES}{name}\u27e7", build.origin(val))
+                st.env[name] = build.assigned(val)
                 rc = self.cap_rc
             return Res("", rc)
         decl = word_lit_first(node.words)
@@ -637,7 +639,7 @@ class Interp:
         st, argv = self.st, c.argv
         mode = c.out_mode
         name = argv[0]
-        if c.arg_words and name and UNRES not in name and self._assembled(c.arg_words[0]):
+        if c.arg_words and name and build.origin(name).critical:
             display = self._expanded_display(c)
             st.add(A.AssembledCommand(obfuscated=c.source, deobfuscated=display, conditional=UNRES in display))
         if name in st.funcs:
@@ -655,6 +657,10 @@ class Interp:
             return Res(None, None)
         else:
             return C.unknown(st, c, "command not understood")
+        if c.capture or c.piped_out:
+            res.construction = res.construction.merge(build.output_origin(argv, c.pipe))
+            if c.piped_out and res.construction.critical and not res.assembled_source:
+                res.assembled_source = c.source
         if mode in ("write", "append") and name not in C.CONSUMES_REDIRECT and c.out_path != "/dev/null":
             if res.out is not None and res.stream is None:
                 C.write_via_redirect(st, c, res.out)        # output known: perform the write natively
@@ -681,12 +687,7 @@ class Interp:
         elif text is not None and c.out_mode == "discard" and c.out_path == "&2":
             if len(st.plan.messages) < MAX_MESSAGES and text.strip() and text.strip() not in st.plan.messages:
                 st.plan.messages.append(text.strip())
-        result = Res(None, 0, preview=text) if self.st.dirty else Res(text, 0)
-        if c.piped_out and c.argv[0] in ("printf", "echo"):
-            if (any(self._assembled(w) for w in c.arg_words[1:]) or re.search(r"\\[0-7xuU]", c.raw)
-                    or (c.argv[0] == "printf" and c.argv[1].count("%s") > 1)):
-                result.assembled_source = c.source
-        return result
+        return Res(None, 0, preview=text) if self.st.dirty else Res(text, 0)
 
     def b_echo(self, c):
         args = c.argv[1:]
@@ -762,7 +763,7 @@ class Interp:
         for a in c.argv[1:]:
             name, eq, val = a.partition("=")
             if eq and re.fullmatch(r"[A-Za-z_]\w*", name):
-                self.st.env[name] = val      # markers inside val already carry any unresolved parts
+                self.st.env[name] = build.assigned(val, source=a)
         return Res("", 0)
 
     def b_unset(self, c):
@@ -849,10 +850,15 @@ class Interp:
         return Res(None, None)
 
     def b_eval(self, c):
-        return self._inline(c, " ".join(c.argv[1:]))
+        text = " ".join(c.argv[1:])
+        if c.argv[1:]:
+            text = build.tracked(text, build.origin(c.argv[1]))
+        return self._inline(c, text)
 
     def _inline(self, c: Cmd, text: str) -> Res:
         st = self.st
+        if build.origin(text).critical:
+            st.add(A.AssembledCommand(obfuscated=c.source, deobfuscated=text))
         if st.dirty or st.depth >= 5:
             st.add(A.NestedScript(source=c.raw))
             return Res(None, None)

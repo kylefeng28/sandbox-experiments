@@ -22,6 +22,20 @@ class Stream:
     src: str | None = None
 
 
+@dataclass(frozen=True)
+class Construction:
+    """How the first token was built, independent of whether its value is known."""
+    depth: int = 0
+    disguised: bool = False
+
+    def merge(self, other):
+        return Construction(max(self.depth, other.depth), self.disguised or other.disguised)
+
+    @property
+    def critical(self):
+        return self.disguised or self.depth >= 3
+
+
 @dataclass
 class Res:
     out: str | None = ""
@@ -29,6 +43,7 @@ class Res:
     stream: Stream | None = None
     preview: str | None = None  # partial text for display only, never input to filters
     assembled_source: str = ""  # report only if this output becomes shell input
+    construction: Construction = Construction()
 
 
 @dataclass

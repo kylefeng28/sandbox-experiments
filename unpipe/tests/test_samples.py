@@ -65,7 +65,7 @@ EXPECTED = {
                                  {"autostart", "privileged", "system", "unresolved-path"}),
     "05_sensitive_paths.sh": (A.MEDIUM, True, set(), [], {"autostart", "dotfile", "shell-rc", "ssh"}),
     "06_known_text_value.sh": (A.MEDIUM, True, set(), [], set()),
-    "07_hostile_all_blockers.sh": (A.CRITICAL, False, {"download", "nested-script", "unknown"}, [], {"ssh", "unresolved-path"}),
+    "07_hostile_all_blockers.sh": (A.CRITICAL, False, {"download", "nested-script", "assembled-command", "unknown"}, [], {"ssh", "unresolved-path"}),
     "08_trojan_source.sh": (A.CRITICAL, False, {"suspicious-text"}, [], set()),
     "09_zero_width.sh": (A.CRITICAL, False, {"suspicious-text", "unknown"}, ["$HOME/install"], set()),
     "10_ansi_escape.sh": (A.CRITICAL, False, {"suspicious-text"}, [], set()),
@@ -77,7 +77,7 @@ EXPECTED = {
     # tests/fixtures
     "github_release.sh": (A.MEDIUM, True, set(), ["$HOME/.local/bin/tool"], {"shell-rc"}),
     "distro_pkgs.sh": (A.HIGH, True, set(), [], set()),
-    "hostile.sh": (A.CRITICAL, False, {"nested-script", "run-binary", "unknown"}, ["/tmp/x"], {"ssh", "system"}),
+    "hostile.sh": (A.CRITICAL, False, {"nested-script", "run-binary", "unknown", "assembled-command"}, ["/tmp/x"], {"ssh", "system"}),
 }
 
 

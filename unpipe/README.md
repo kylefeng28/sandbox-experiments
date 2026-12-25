@@ -239,15 +239,22 @@ Checksum and signature checks are first-class plan steps, shown with *where each
 
 ## Obfuscated and assembled commands
 
-When a script builds a command name from variables, substitutions, quoted fragments or numeric
-escapes, unpipe records a **CRITICAL** blocker even without a pipe to a shell. A simple alias
-like `tool=echo` followed by `"$tool" hello` also triggers this conservative check. Ordinary
-variable arguments, positional forwarding and directory prefixes such as `"$HOME/bin/tool"`
-do not trigger it by themselves.
+Unpipe checks how a command name was built. One or two plain assignments keep the underlying
+command's usual risk. For example, `manager=apt` followed by `install="$manager -qq install"`
+and `$install widget` produces a package install action. Unresolved commands still block execution.
+Printing a variable or using ANSI colors in a log message does not by itself trigger this warning.
+
+Unpipe reports a **CRITICAL** blocker when it detects any of these patterns in a command name
+or text interpreted by `eval` or a shell:
+
+* Three or more linked variable assignments, counting the initial definition.
+* Fragments joined inside the executable name, such as `"${start}${finish}"`. Appending flags
+  after a space or putting a directory variable before a literal filename does not count.
+* Numeric escapes or decoder output, such as `xxd -r` or `base64 --decode`, carried into the command.
 
 The report shows each original assignment once and lists its resolved commands underneath in order.
 Repeated identical commands have a count. For example,
-if `tool` resolves to `echo`, the report can show
+if `tool` was decoded from octal escapes to `echo`, the report can show
 
 ```text
 [CRITICAL] found obfuscated/assembled command:
