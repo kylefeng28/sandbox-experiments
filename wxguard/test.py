@@ -45,13 +45,20 @@ class GuardTests(unittest.TestCase):
         cls.temp.cleanup()
 
     def setUp(self):
-        self.hashes = self.root / "policy/allowed_hashes.txt"
+        self.hashes = self.root / "policy/allowed_files.txt"
         self.hashes.write_text("")
+        self.inline = self.root / "policy/allowed_inline.txt"
+        self.inline.write_text("")
         self.file = self.base / "sample script"
         self.file.write_bytes(SCRIPT)
 
-    def trust(self, data=SCRIPT):
-        self.hashes.write_text(hashlib.sha256(data).hexdigest()+"\n")
+    def trust(self, path=None):
+        path = (path or self.file).resolve()
+        _, record = guard.approval_record(path, hashlib.sha256(path.read_bytes()).hexdigest())
+        self.hashes.write_text(record+"\n")
+
+    def trust_inline(self, data=SCRIPT):
+        self.inline.write_text(hashlib.sha256(data).hexdigest()+"\n")
 
     def call(self, name, *args, data=b"", code=0, out=subprocess.PIPE):
         proc = subprocess.run([self.root / "bin" / name, *args], input=data, cwd=self.base,
@@ -72,11 +79,21 @@ class GuardTests(unittest.TestCase):
         self.file.write_bytes(b"exit 23")
         self.call("sh", self.file, code=126)
 
+    def test_scopes(self):
+        self.trust()
+        self.call("sh", self.file.name)
+        self.call("sh", "-c", SCRIPT.decode(), code=126)
+        self.call("sh", data=SCRIPT, code=126)
+        self.hashes.write_text("")
+        self.trust_inline()
+        self.call("sh", self.file, code=126)
+        self.call("wxguard", "show", self.file, code=1)
+
     def test_doctor(self):
         self.trust()
         result = self.call("wxguard", "doctor").stdout
         self.assertIn(os.fsencode(self.root.resolve()), result)
-        self.assertIn(b"allowed_hashes.txt: 1 unique entries, 0 malformed", result)
+        self.assertIn(b"allowed_files.txt: 1 unique entries, 0 malformed", result)
         self.assertIn(b"Minisign public keys:", result)
         self.assertIn(b"OpenPGP trusted.gpg:", result)
         self.assertIn(b"Santa rules:" if guard.MAC else b"fapolicyd rules:", result)
@@ -92,7 +109,7 @@ class GuardTests(unittest.TestCase):
         self.assertIn(b"Hash allowlist: no match", result)
         with path.open("rb") as f:
             guard.mark(f.fileno(), "https://example.org/test")
-        self.trust()
+        self.trust(path)
         result = self.call("wxguard", "show", path).stdout
         self.assertIn(b"https://example.org/test", result)
         self.assertIn(b"Hash allowlist: match", result)
@@ -102,7 +119,7 @@ class GuardTests(unittest.TestCase):
 
     def test_stream(self):
         self.call("bash", "-s", "--", "arg", data=SCRIPT, code=126)
-        self.trust()
+        self.trust_inline()
         self.assertEqual(self.call("bash", "-s", "--", "arg", data=SCRIPT).stdout, b"reviewed:arg")
         self.call("python3", "-m", "sys", code=126)
 
@@ -112,7 +129,7 @@ class GuardTests(unittest.TestCase):
                 continue
             flag = "-e" if exe.name in ("node", "perl", "lua") else "-c"
             self.call(exe.name, flag, "unreviewed", code=126)
-        self.trust(b"exit 7")
+        self.trust_inline(b"exit 7")
         self.call("bash", "-ec", "exit 7", code=7)
 
     def test_cli(self):
@@ -123,6 +140,8 @@ class GuardTests(unittest.TestCase):
         result = self.call("wxguard", "exec", "sh", "--", self.file, "--help")
         self.assertEqual(result.stdout, b"reviewed:--help")
         (self.base / "-c").write_bytes(SCRIPT)
+        self.call("sh", "--", "-c", "arg", code=126)
+        self.trust(self.base / "-c")
         self.assertEqual(self.call("sh", "--", "-c", "arg").stdout, b"reviewed:arg")
 
     def test_hooks(self):
@@ -148,7 +167,7 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(dest.read_bytes(), SCRIPT)
             self.call(name, flag, dest, self.url, code=126)
             self.assertEqual(self.call(name, flag, "-", self.url, code=126).stdout, b"")
-        self.trust()
+        self.trust_inline()
         self.assertEqual(self.call("curl", "-fsSL", self.url).stdout, SCRIPT)
         self.call("curl", "-O", self.url)
         self.marked(self.base / "run.sh")

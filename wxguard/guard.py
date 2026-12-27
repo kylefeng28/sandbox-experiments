@@ -3,6 +3,7 @@ import argparse
 import ctypes
 import errno
 import hashlib
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -147,13 +148,40 @@ def signed(original, snapshot, report):
     return False
 
 
+FILES = "allowed_files.txt"
+INLINE = "allowed_inline.txt"
+
+
+def approval_record(original, digest):
+    if original is None:
+        return INLINE, digest
+    return FILES, digest + "\t" + json.dumps(str(original))
+
+
+def valid_file_record(line):
+    digest, _, encoded = line.partition("\t")
+    if not re.fullmatch("[0-9a-f]{64}", digest) or not encoded.startswith('"/'):
+        return False
+    try:
+        path = json.loads(encoded)
+    except ValueError:
+        return False
+    return "\0" not in path and json.dumps(path) == encoded
+
+
+def script_path(path):
+    # Resolve parent aliases once. regular() still refuses final symlinks.
+    return path.parent.resolve(strict=True) / path.name
+
+
 def trusted(data, original, snapshot, report=None):
     verified = original is not None and signed(original, snapshot, report or (lambda _: None))
     digest = hashlib.sha256(data).hexdigest()
     if verified and not report:
         return True, digest
     try:
-        matched = digest in entries("allowed_hashes.txt")
+        database, record = approval_record(original, digest)
+        matched = record in entries(database)
     except OSError:
         if not verified:
             raise
@@ -161,7 +189,7 @@ def trusted(data, original, snapshot, report=None):
         return True, digest
     if report:
         report("SHA-256: " + digest)
-        report("Hash allowlist: " + ("match" if matched else "no match"))
+        report(f"Hash allowlist: {'match' if matched else 'no match'} ({database}, path + SHA-256)")
     return verified or matched, digest
 
 
@@ -170,6 +198,7 @@ def approval_disabled():
 
 
 def show(path):
+    path = script_path(path)
     print("File:", ascii(str(path)))
     data = regular(path, inspect=True)
     with tempfile.TemporaryDirectory(prefix="wxguard-", dir="/tmp") as folder:
@@ -366,7 +395,7 @@ def runtime(name, real, args):
             buf.seek(0)
             os.dup2(buf.fileno(), 0)
     elif kind == "file":
-        original = Path(args[index])
+        original = script_path(Path(args[index]))
         data = regular(original)
         with tempfile.TemporaryDirectory(prefix="wxguard-", dir="/tmp") as folder:
             snapshot = Path(folder) / ("entry" + original.suffix)
@@ -463,15 +492,21 @@ def doctor():
             print(f"{name}: " + ("on PATH" if active else "installed, not first on PATH"))
 
     print("Policy:", ascii(str(POLICY)))
-    for name, pattern in (("allowed_hashes.txt", r"[0-9a-f]{64}"),
-                          ("allowed_domains.txt", r"https://[a-z0-9.-]+(:[0-9]+)?")):
+    checks = {
+        FILES: valid_file_record,
+        INLINE: re.compile(r"[0-9a-f]{64}").fullmatch,
+        "allowed_domains.txt": re.compile(r"https://[a-z0-9.-]+(:[0-9]+)?").fullmatch,
+    }
+    if (POLICY / "allowed_hashes.txt").exists():
+        print("Legacy allowed_hashes.txt ignored. Review and reapprove entries by scope.")
+    for name, valid in checks.items():
         try:
             values = entries(name)
         except (OSError, UnicodeError):
             print(f"{name}: missing or unreadable")
             broken = True
             continue
-        invalid = sum(not re.fullmatch(pattern, value) for value in values)
+        invalid = sum(not valid(value) for value in values)
         print(f"{name}: {len(values)} unique entries, {invalid} malformed")
         broken |= bool(invalid)
     keys = POLICY / "minisign_keys"
