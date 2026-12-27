@@ -2,6 +2,7 @@
 import argparse
 import ctypes
 import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -211,7 +212,7 @@ def show(path):
     if not approval_disabled():
         try:
             with open("/dev/tty", "r+b", buffering=0):
-                print("Decision: ASK (one-time approval required)")
+                print("Decision: ASK (interactive approval required)")
                 return 1
         except OSError:
             pass
@@ -219,7 +220,27 @@ def show(path):
     return 1
 
 
-def approve(data, reason, original=None, snapshot=None):
+def remember(original, digest):
+    database, record = approval_record(original, digest)
+    fd = os.open(POLICY / database, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "a+b") as store:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_uid != os.geteuid() or info.st_mode & 0o022):
+            raise Denied("unsafe approval store, refusing to save")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        store.seek(0)
+        contents = store.read()
+        line = record.encode("ascii")
+        if line not in contents.splitlines():
+            separator = b"\n" if contents and not contents.endswith(b"\n") else b""
+            store.write(separator + line + b"\n")
+            store.flush()
+            os.fsync(fd)
+    warn(f"saved approval in {database}")
+
+
+def approve(data, reason, original=None, snapshot=None, *, persist=True):
     allowed, digest = trusted(data, original, snapshot)
     if allowed:
         return
@@ -241,13 +262,23 @@ def approve(data, reason, original=None, snapshot=None):
     warn(f"untrusted {reason} (SHA-256 {digest})")
     if approval_disabled():
         raise Denied("approval disabled")
+    scope = "this path and SHA-256" if original else "these bytes across inline code and streams"
+    choices = f"y once, a always ({scope}), N deny" if persist else "y once, N deny"
     try:
         with open("/dev/tty", "r+b", buffering=0) as tty:
-            tty.write(f"wxguard: {reason}\nFirst 400 bytes: {data[:400]!r}\nAllow once? [y/N] ".encode())
-            if tty.readline(16).strip().lower() in (b"y", b"yes"):
-                return
-    except OSError:
-        pass
+            tty.write(f"wxguard: {reason}\nSHA-256: {digest}\nFirst 400 bytes: {data[:400]!r}\n"
+                      f"Allow? [{choices}] ".encode())
+            answer = tty.readline(16).strip().lower()
+    except OSError as error:
+        raise Denied("approval terminal unavailable") from error
+    if answer in (b"y", b"yes"):
+        return
+    if persist and answer in (b"a", b"always"):
+        try:
+            remember(original, digest)
+        except OSError as error:
+            raise Denied(f"cannot save approval ({error.strerror}), use y for one run") from error
+        return
     raise Denied("approval required")
 
 
@@ -334,7 +365,7 @@ def download(name, real, args):
         if redirected:
             mark(1, origin)
         elif not os.isatty(1) and not trusted:
-            approve(data, f"{name} stream to downstream process")
+            approve(data, f"{name} stream to downstream process", persist=False)
         sys.stdout.buffer.write(data)
     return 0
 
@@ -472,7 +503,7 @@ def executable(path):
 def doctor():
     print("Prefix:", ascii(str(ROOT)))
     print("Platform:", sys.platform, "Python:", sys.version.split()[0])
-    print("One-time approval:", "disabled" if approval_disabled() else "requires terminal")
+    print("Interactive approval:", "disabled" if approval_disabled() else "requires terminal")
     broken = False
     for name in ("wxguard", *TOOLS, "check-source"):
         wrapper = ROOT / ("check-source" if name == "check-source" else "bin/" + name)

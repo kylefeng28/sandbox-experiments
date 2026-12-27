@@ -67,6 +67,61 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(proc.returncode, code, proc.stderr)
         return proc
 
+    def interact(self, answer, *args, code=0):
+        # Simulate only /dev/tty. Keep the installed policy and real interpreter.
+        bootstrap = """
+import builtins, runpy, sys
+from unittest.mock import MagicMock
+real_open = builtins.open
+tty = MagicMock()
+tty.__enter__.return_value = tty
+tty.readline.return_value = sys.argv.pop(1).encode() + b"\\n"
+builtins.open = lambda path, *a, **kw: tty if path == "/dev/tty" else real_open(path, *a, **kw)
+sys.argv.pop(0)
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+finally:
+    assert b"a always" in tty.write.call_args.args[0]
+"""
+        result = subprocess.run(
+            ["/usr/bin/python3", "-IS", "-c", bootstrap, answer, self.root / "guard.py",
+             "exec", "sh", *args], cwd=self.base, input=b"", capture_output=True, timeout=5,
+            env=dict(os.environ, WXGUARD_DENY="0"))
+        self.assertEqual(result.returncode, code, result.stderr)
+        return result.stdout
+
+    def test_always_file(self):
+        path = self.base / 'quoted "\t\nscript'
+        path.write_bytes(SCRIPT)
+        self.assertEqual(self.interact(b"a", path.name, "first"), b"reviewed:first")
+        self.assertEqual(len(self.hashes.read_text().splitlines()), 1)
+        self.assertEqual(self.inline.read_text(), "")
+        self.call("wxguard", "show", path)
+        self.call("sh", path)
+        self.call("sh", self.file, code=126)
+        path.write_bytes(b"exit 7")
+        self.call("sh", path, code=126)
+
+    def test_always_inline(self):
+        args = ("-c", SCRIPT.decode())
+        self.interact(b"", *args, code=126)
+        self.interact(b"y", *args)
+        self.call("sh", *args, code=126)
+        self.interact(b"always", *args)
+        self.assertEqual(self.inline.read_text(), hashlib.sha256(SCRIPT).hexdigest()+"\n")
+        self.assertEqual(self.hashes.read_text(), "")
+        self.call("sh", *args)
+        self.call("sh", self.file, code=126)
+        self.call("sh", "-c", SCRIPT.decode().strip(), code=126)
+
+    def test_failed_save(self):
+        self.inline.chmod(0o400)
+        try:
+            self.interact(b"a", "-c", "exit 7", code=126)
+            self.assertEqual(self.inline.read_text(), "")
+        finally:
+            self.inline.chmod(0o600)
+
     def marked(self, path):
         with path.open("rb") as f:
             guard.attribute(f.fileno(), guard.MARK, None)
