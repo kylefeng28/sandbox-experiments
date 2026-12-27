@@ -1,5 +1,18 @@
 https://northpole.dev/cookbook/faa/
 
+
+defaults read "/Library/Managed Preferences/com.northpolesec.santa.plist" FileAccessPolicyPlist
+/etc/santa/file_access_rules.xml
+
+/etc/santa/file_access_rules.xml
+plutil -lint /etc/santa/file_access_rules.xml
+# sudo chown root:wheel /path/to/your/file_access_policy.plist
+# sudo chmod 644 /path/to/your/file_access_policy.plist
+
+sudo install -m 644 -o root -g wheel file_access_rules.xml /etc/santa/file_access_rules.xml
+
+---
+
 <key>ChromeExtensions</key>
 <dict>
 	<key>Paths</key>

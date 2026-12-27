@@ -34,8 +34,11 @@
       <key>PayloadVersion</key>
       <integer>1</integer>
 
-			<key>EnableTransitiveRules</key>
+      <key>EnableTransitiveRules</key>
       <true/>
+
+      <key>FileAccessPolicyPlist</key>
+      <string>/etc/santa/file_access_rules.xml</string>
 
       <!--
 			<key>SyncBaseURL</key>
