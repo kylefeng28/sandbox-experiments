@@ -137,6 +137,128 @@ are mutable hints. Linux does not enforce this custom mark by default.
 [Gatekeeper](https://support.apple.com/guide/security/sec5599b66df/web)
 does not mediate every interpreter read. Windows MOTW is outside this prototype.
 
+### How `curl | bash` works in two Bash sketches
+
+The installed wrappers use [guard.py](guard.py). These abbreviated examples
+omit option parsing, trust verification internals and prompt formatting.
+
+**Bash checks where the code comes from.** This sketch handles
+`bash script.sh [args...]`, `producer | bash`, `bash < script.sh` and a plain
+interactive `bash`. With a script argument, stdin is data for that script.
+
+```bash
+#!/bin/bash
+set -eu
+
+has_quarantine() {
+    case $(uname -s) in
+        Darwin) xattr -p com.apple.quarantine "$1" >/dev/null 2>&1 ;;
+        Linux)  getfattr -n user.quarantine -- "$1" >/dev/null 2>&1 ;;
+        *)      return 1 ;;
+    esac
+}
+
+ask_to_run() {
+    [[ ${WXGUARD_DENY:-0} != 1 ]] || exit 126
+    # Show an escaped preview and ask on /dev/tty. Deny by default.
+    preview_and_prompt "$@" </dev/tty >/dev/tty || exit 126
+}
+
+if (( $# > 0 )); then
+    # 1. Named script. Keep the original path for trust and the copy for execution.
+    script=$1
+    shift
+    buf=$(mktemp)
+    trap 'rm -f "$buf"' EXIT
+    cat < "$script" > "$buf"
+    if has_quarantine "$script"; then
+        echo 'wxguard[bash]: quarantine present' >&2
+    fi
+    if ! approved_path_and_hash "$script" "$buf" && ! verified_signature "$script" "$buf"; then
+        ask_to_run "$buf" "$script"
+    fi
+    /bin/bash "$buf" "$@"
+elif [[ ! -t 0 ]]; then
+    # 2. Piped or redirected code. Replay exactly the bytes reviewed.
+    if [[ -p /dev/stdin ]]; then
+        echo 'wxguard[bash]: pipe into bash stdin' >&2
+    fi
+    buf=$(mktemp)
+    trap 'rm -f "$buf"' EXIT
+    cat > "$buf"
+    if [[ -s "$buf" ]] && ! approved_inline_hash "$buf"; then
+        ask_to_run "$buf"
+    fi
+    /bin/bash < "$buf"
+else
+    # 3. Interactive terminal.
+    exec /bin/bash
+fi
+```
+
+A missing quarantine mark never establishes trust. A matching path and hash
+or a trusted signature lets the file run without a prompt, even if marked.
+`WXGUARD_DENY=1` blocks unknown code while preserving existing approvals.
+The omitted prompt helper accepts `y` once, `a` to save approval, and denies
+on `n`, Enter or an unavailable terminal.
+
+**curl sends the bytes.** Assume one unlisted URL. The omitted parser sets
+`url`, strips the query and fragment for `origin`, and resolves `-o` or `-O`
+to an absolute `output` path, using `-` for stdout. For a named download,
+the temporary file lives beside the destination so it can be published
+with a hard link after both attributes are set.
+
+```bash
+#!/bin/bash
+set -eu
+mark_download() {
+    local file=$1 origin=$2 stamp plist
+    case $(uname -s) in
+        Darwin)
+            stamp=$(printf '%x' "$(date +%s)")
+            xattr -w com.apple.quarantine "0083;$stamp;wxguard;$(uuidgen)" "$file"
+            # WhereFroms is a binary plist containing a one-element URL array.
+            plist=$(/usr/bin/python3 -IS -c 'import plistlib, sys
+print(plistlib.dumps([sys.argv[1]], fmt=plistlib.FMT_BINARY).hex())' "$origin")
+            xattr -wx com.apple.metadata:kMDItemWhereFroms "$plist" "$file"
+            ;;
+        Linux)
+            setfattr -n user.quarantine -v 1 "$file"
+            setfattr -n user.xdg.origin.url -v "$origin" "$file"
+            ;;
+        *) exit 126 ;;
+    esac
+}
+
+dir=${TMPDIR:-/tmp}
+if [[ $output != - ]]; then
+    dir=$(dirname "$output")
+elif [[ -f /dev/stdout ]]; then
+    echo 'wxguard[curl]: stdout is a file, use curl -o/-O or wget -O for atomic quarantine' >&2
+elif [[ ! -t 1 ]]; then
+    echo 'wxguard[curl]: stdout is a pipe or non-terminal stream' >&2
+fi
+
+buf=$(mktemp "$dir/wxguard.XXXXXXXX")
+trap 'rm -f "$buf"' EXIT
+/usr/bin/curl -q -gf --proto '=http,https' "$url" > "$buf"
+if [[ $output != - ]]; then
+    mark_download "$buf" "$origin"
+    publish_without_overwrite "$buf" "$output"  # guard.py uses os.link
+else
+    if [[ -f /dev/stdout ]]; then
+        mark_open_fd 1 "$origin"  # same attributes on the already-open file
+    elif [[ ! -t 1 ]]; then
+        approve "$buf" 'curl stream to downstream process' 'Allow? [y] once, [N] deny' || exit 126
+    fi
+    cat "$buf"
+fi
+```
+
+In a pipeline, curl asks before releasing unknown bytes. Only after release
+can Bash check those bytes and ask for execution approval. The prompts use
+the terminal so the downstream interpreter receives only the download.
+
 ### Policy under $wx/policy
 
 1. For files, place independently authenticated Minisign public key files in
