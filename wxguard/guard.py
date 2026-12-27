@@ -394,9 +394,108 @@ def execute(name, args):
 TOOLS = "curl wget bash sh zsh fish python python3 lua node perl".split()
 
 
+def platform_status():
+    if MAC:
+        engine = "Santa"
+        rules = Path("/private/var/db/wxguard/Access.plist")
+        inbox = rules.parent / "inbox"
+        probe = ["/usr/bin/systemextensionsctl", "list"]
+    elif sys.platform == "linux":
+        engine = "fapolicyd"
+        rules = Path("/etc/fapolicyd/rules.d/01-wxguard.rules")
+        inbox = Path("/var/lib/wxguard/inbox")
+        probe = ["/usr/bin/systemctl", "is-active", "fapolicyd.service"]
+    else:
+        print("No platform integration")
+        return
+    print(f"{engine} rules: {rules} ({file_status(rules)})")
+    print(f"Inbox: {inbox} ({'present' if inbox.is_dir() else 'missing or inaccessible'})")
+    try:
+        result = subprocess.run(probe, stdin=subprocess.DEVNULL, capture_output=True,
+                                timeout=3, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+        status = result.stdout.decode(errors="replace").strip()
+        if MAC:
+            status = " ".join(line for line in status.splitlines() if "santa" in line.lower())
+            if not status and not result.returncode:
+                status = "no matching system extension"
+    except (OSError, subprocess.TimeoutExpired):
+        status = ""
+    print(f"{engine} status: {ascii(status[:512]) if status else 'unknown'}")
+    print("Rule enforcement has not been verified.")
+
+
+def file_status(path):
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "inaccessible"
+    if not stat.S_ISREG(info.st_mode) or not os.access(path, os.R_OK):
+        return "unreadable"
+    return f"{info.st_size} bytes" if info.st_size else "empty"
+
+
+def executable(path):
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def doctor():
+    print("Prefix:", ascii(str(ROOT)))
+    print("Platform:", sys.platform, "Python:", sys.version.split()[0])
+    print("One-time approval:", "disabled" if approval_disabled() else "requires terminal")
+    broken = False
+    for name in ("wxguard", *TOOLS, "check-source"):
+        wrapper = ROOT / ("check-source" if name == "check-source" else "bin/" + name)
+        target = ROOT / "real" / name
+        if name not in ("wxguard", "check-source"):
+            if not wrapper.exists() and not target.is_symlink():
+                continue
+            if not executable(target):
+                print(f"{name}: missing or broken real tool")
+                broken = True
+        if not executable(wrapper):
+            print(f"{name}: missing or non-executable wrapper")
+            broken = True
+        elif name != "check-source":
+            selected = shutil.which(name)
+            active = selected and Path(selected).resolve() == wrapper.resolve()
+            print(f"{name}: " + ("on PATH" if active else "installed, not first on PATH"))
+
+    print("Policy:", ascii(str(POLICY)))
+    for name, pattern in (("allowed_hashes.txt", r"[0-9a-f]{64}"),
+                          ("allowed_domains.txt", r"https://[a-z0-9.-]+(:[0-9]+)?")):
+        try:
+            values = entries(name)
+        except (OSError, UnicodeError):
+            print(f"{name}: missing or unreadable")
+            broken = True
+            continue
+        invalid = sum(not re.fullmatch(pattern, value) for value in values)
+        print(f"{name}: {len(values)} unique entries, {invalid} malformed")
+        broken |= bool(invalid)
+    keys = POLICY / "minisign_keys"
+    try:
+        pubs = sorted(keys.glob("*.pub"))
+        if not keys.is_dir() or not os.access(keys, os.R_OK | os.X_OK):
+            raise OSError
+        print(f"Minisign public keys: {len(pubs)}")
+        for pub in pubs:
+            print(f"  {ascii(pub.name)}: {file_status(pub)}")
+    except OSError:
+        print("Minisign key directory missing or unreadable")
+        broken = True
+    print("OpenPGP trusted.gpg:", file_status(POLICY / "trusted.gpg"))
+    for name in ("minisign", "gpgv"):
+        print(f"{name}: " + ("available" if executable(ROOT / "real" / name) else "unavailable"))
+    platform_status()
+    return int(broken)
+
+
 def main():
     parser = argparse.ArgumentParser(prog="wxguard", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("doctor", help="inspect installation, trust stores and platform setup")
     preview = commands.add_parser("show", help="preview file trust without marking or running it")
     preview.add_argument("file", type=Path)
     run = commands.add_parser("exec", help="run a tool through wxguard policy")
@@ -404,6 +503,8 @@ def main():
     run.add_argument("argv", nargs=argparse.REMAINDER, metavar="TOOL [ARGS...]",
                      help=", ".join([*TOOLS, "source"]))
     options = parser.parse_args()
+    if options.command == "doctor":
+        return doctor()
     if options.command == "show":
         return show(options.file)
     if not options.argv or options.argv[0] not in [*TOOLS, "source"]:

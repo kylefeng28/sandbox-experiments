@@ -72,6 +72,17 @@ class GuardTests(unittest.TestCase):
         self.file.write_bytes(b"exit 23")
         self.call("sh", self.file, code=126)
 
+    def test_doctor(self):
+        self.trust()
+        result = self.call("wxguard", "doctor").stdout
+        self.assertIn(os.fsencode(self.root.resolve()), result)
+        self.assertIn(b"allowed_hashes.txt: 1 unique entries, 0 malformed", result)
+        self.assertIn(b"Minisign public keys:", result)
+        self.assertIn(b"OpenPGP trusted.gpg:", result)
+        self.assertIn(b"Santa rules:" if guard.MAC else b"fapolicyd rules:", result)
+        self.hashes.write_text("broken")
+        self.assertIn(b"1 malformed", self.call("wxguard", "doctor", code=1).stdout)
+
     def test_show(self):
         path = self.base / "inspect"
         path.write_bytes(SCRIPT)
