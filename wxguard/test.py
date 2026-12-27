@@ -1,0 +1,163 @@
+import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+
+import guard
+import install_rules
+
+SCRIPT = b'printf "reviewed:%s" "$1"\n'
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(404 if self.path == "/bad" else 200)
+        self.end_headers()
+        self.wfile.write(SCRIPT)
+
+    def log_message(self, *args):
+        pass
+
+
+class GuardTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not os.getuid():
+            raise unittest.SkipTest("run without sudo")
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.base = Path(cls.temp.name)
+        cls.root = cls.base / "guard"
+        subprocess.run(["./install.sh", cls.root], check=True)
+        cls.server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_port}/run.sh"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.temp.cleanup()
+
+    def setUp(self):
+        self.hashes = self.root / "policy/allowed_hashes.txt"
+        self.hashes.write_text("")
+        self.file = self.base / "sample script"
+        self.file.write_bytes(SCRIPT)
+
+    def trust(self, data=SCRIPT):
+        self.hashes.write_text(hashlib.sha256(data).hexdigest()+"\n")
+
+    def call(self, name, *args, data=b"", code=0, out=subprocess.PIPE):
+        proc = subprocess.run([self.root / "bin" / name, *args], input=data, cwd=self.base,
+                              stdout=out, stderr=subprocess.PIPE, timeout=8,
+                              env=dict(os.environ, WXGUARD_DENY="1"))
+        self.assertEqual(proc.returncode, code, proc.stderr)
+        return proc
+
+    def marked(self, path):
+        with path.open("rb") as f:
+            guard.attribute(f.fileno(), guard.MARK, None)
+
+    def test_write_execute(self):
+        self.call("sh", self.file, code=126)
+        self.marked(self.file)
+        self.trust()
+        self.assertEqual(self.call("sh", self.file, "ok").stdout, b"reviewed:ok")
+        self.file.write_bytes(b"exit 23")
+        self.call("sh", self.file, code=126)
+
+    def test_stream(self):
+        self.call("bash", "-s", "--", "arg", data=SCRIPT, code=126)
+        self.trust()
+        self.assertEqual(self.call("bash", "-s", "--", "arg", data=SCRIPT).stdout, b"reviewed:arg")
+        self.call("python3", "-m", "sys", code=126)
+
+    def test_inline(self):
+        for exe in (self.root / "bin").iterdir():
+            if exe.name in ("curl", "wget"):
+                continue
+            flag = "-e" if exe.name in ("node", "perl", "lua") else "-c"
+            self.call(exe.name, flag, "unreviewed", code=126)
+        self.trust(b"exit 7")
+        self.call("bash", "-ec", "exit 7", code=7)
+
+    def test_hooks(self):
+        for shell in ("bash", "zsh"):
+            if not shutil.which(shell):
+                continue
+            for builtin in ("source", "."):
+                cmd = f'builtin source "$1"; {builtin} "$2" yes'
+                self.hashes.write_text("")
+                args = [shutil.which(shell), "-c", cmd, "_", self.root/"hooks.sh", self.file]
+                env = dict(os.environ, WXGUARD_DENY="1")
+                self.assertEqual(subprocess.run(args, env=env, capture_output=True).returncode, 126)
+                self.trust()
+                self.assertEqual(subprocess.check_output(args, env=env), b"reviewed:yes")
+
+    def test_download(self):
+        for name, flag in (("curl", "-o"), ("wget", "-O")):
+            if not (self.root/"bin"/name).exists():
+                continue
+            dest = self.base / name
+            self.call(name, flag, dest, self.url+"?token=test")
+            self.marked(dest)
+            self.assertEqual(dest.read_bytes(), SCRIPT)
+            self.call(name, flag, dest, self.url, code=126)
+            self.assertEqual(self.call(name, flag, "-", self.url, code=126).stdout, b"")
+        self.trust()
+        self.assertEqual(self.call("curl", "-fsSL", self.url).stdout, SCRIPT)
+        self.call("curl", "-O", self.url)
+        self.marked(self.base / "run.sh")
+        self.call("curl", "-o", "missing", self.url[:-6]+"bad", code=22)
+        self.assertFalse((self.base/"missing").exists())
+
+    def test_redirect(self):
+        path = self.base/"redirect"
+        with path.open("wb") as out:
+            proc = self.call("curl", self.url, out=out)
+        self.assertIn(b"stdout is a file", proc.stderr)
+        self.marked(path)
+
+    def test_install_collision(self):
+        self.trust()
+        result = subprocess.run(["./install.sh", self.root], capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(hashlib.sha256(SCRIPT).hexdigest(), self.hashes.read_text())
+
+    @unittest.skipUnless(shutil.which("gpg") and shutil.which("gpgv"), "requires GnuPG")
+    def test_signature(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as home:
+            def gpg(*args):
+                return subprocess.check_output(["gpg", "--homedir", home, "--batch",
+                                                "--pinentry-mode", "loopback", "--passphrase", "",
+                                                *args], stderr=subprocess.PIPE)
+            gpg("--quick-generate-key", "WX Test <wx@example.invalid>", "ed25519", "sign", "1d")
+            (self.root/"policy/trusted.gpg").write_bytes(gpg("--export"))
+            gpg("--detach-sign", str(self.file))
+            self.assertEqual(self.call("sh", self.file, "signed").stdout, b"reviewed:signed")
+            self.file.write_bytes(b"exit 23")
+            self.call("sh", self.file, code=126)
+            Path(str(self.file)+".sig").unlink()
+
+    def test_args(self):
+        for args in (["-K", "config"], [self.url, self.url], ["https://host@evil/"],
+                     ["-O", "https://example.org/.."]):
+            with self.assertRaises(guard.Denied):
+                guard.download_args("curl", args)
+
+    def test_rules(self):
+        for system in ("linux", "darwin"):
+            folder, _, data = install_rules.rules(system, ["/bin/bash"])
+            self.assertIn(folder.encode(), data)
+            if system == "darwin":
+                self.assertFalse(plistlib.loads(data)["WatchItems"]["WXGuardInbox"]["Options"]["AuditOnly"])
+
+
+if __name__ == "__main__":
+    unittest.main()
