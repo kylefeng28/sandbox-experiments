@@ -1,4 +1,5 @@
 """Shared policy for the wxguard launchers. Run with Python -I -S."""
+import argparse
 import ctypes
 import hashlib
 import os
@@ -296,7 +297,7 @@ def runtime(name, real, args):
     os.execv(real, [str(real), *args])
 
 
-def main(name, args):
+def execute(name, args):
     real = ROOT / "real" / name
     if name in ("curl", "wget"):
         return download(name, real, args)
@@ -307,9 +308,25 @@ def main(name, args):
     return runtime(name, real, args)
 
 
+TOOLS = "curl wget bash sh zsh fish python python3 lua node perl".split()
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="wxguard", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("exec", help="run a tool through wxguard policy")
+    # Capture the tool together with its arguments so argparse preserves its "--".
+    run.add_argument("argv", nargs=argparse.REMAINDER, metavar="TOOL [ARGS...]",
+                     help=", ".join([*TOOLS, "source"]))
+    options = parser.parse_args()
+    if not options.argv or options.argv[0] not in [*TOOLS, "source"]:
+        run.error("expected a supported tool")
+    return execute(options.argv[0], options.argv[1:])
+
+
 if __name__ == "__main__":
     try:
-        status = main(sys.argv[1], sys.argv[2:])
+        status = main()
         sys.exit(status if status >= 0 else 128 - status)
     except (Denied, OSError, ValueError, subprocess.TimeoutExpired) as error:
         warn("blocked: " + ascii(str(error)))

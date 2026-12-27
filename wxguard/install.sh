@@ -10,12 +10,12 @@ fi
 umask 022
 /usr/bin/python3 -IS -c 'import sys; assert sys.version_info >= (3, 9)'
 mkdir -p "$(dirname "$prefix")"
-mkdir "$prefix"
-mkdir "$prefix"/{bin,real,policy,policy/minisign_keys}
+mkdir -p "$prefix"
+mkdir -p "$prefix"/{bin,real,policy,policy/minisign_keys}
 touch "$prefix"/policy/{allowed_hashes,allowed_domains}.txt
 install -m 644 guard.py "$prefix/"
 launcher() {
-    printf "#!/bin/sh\nexec /usr/bin/python3 -IS '%s/guard.py' '%s' \"\$@\"\n" "$prefix" "$1" > "$2"
+    printf "#!/bin/sh\nexec /usr/bin/python3 -IS '%s/guard.py' %s \"\$@\"\n" "$prefix" "$1" > "$2"
     chmod 755 "$2"
 }
 for name in curl wget bash sh zsh fish python python3 lua node perl minisign gpgv; do
@@ -25,9 +25,10 @@ for name in curl wget bash sh zsh fish python python3 lua node perl minisign gpg
     case "$name" in
         minisign|gpgv) continue ;;
     esac
-    launcher "$name" "$prefix/bin/$name"
+    launcher "exec $name" "$prefix/bin/$name"
 done
-launcher source "$prefix/check-source"
+launcher "" "$prefix/bin/wxguard"
+launcher "exec source" "$prefix/check-source"
 printf "_wx_check='%s/check-source'\n" "$prefix" > "$prefix/hooks.sh"
 cat hooks.sh >> "$prefix/hooks.sh"
 printf 'Installed in %s. Inspect real/ before enabling.\n' "$prefix"

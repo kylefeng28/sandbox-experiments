@@ -80,12 +80,22 @@ class GuardTests(unittest.TestCase):
 
     def test_inline(self):
         for exe in (self.root / "bin").iterdir():
-            if exe.name in ("curl", "wget"):
+            if exe.name in ("curl", "wget", "wxguard"):
                 continue
             flag = "-e" if exe.name in ("node", "perl", "lua") else "-c"
             self.call(exe.name, flag, "unreviewed", code=126)
         self.trust(b"exit 7")
         self.call("bash", "-ec", "exit 7", code=7)
+
+    def test_cli(self):
+        self.assertIn(b"exec", self.call("wxguard", "--help").stdout)
+        self.call("wxguard", "exec", "gpgv", code=2)
+        self.call("wxguard", "exec", "bash", "-c", "exit 7", code=126)
+        self.trust()
+        result = self.call("wxguard", "exec", "sh", "--", self.file, "--help")
+        self.assertEqual(result.stdout, b"reviewed:--help")
+        (self.base / "-c").write_bytes(SCRIPT)
+        self.assertEqual(self.call("sh", "--", "-c", "arg").stdout, b"reviewed:arg")
 
     def test_hooks(self):
         for shell in ("bash", "zsh"):
