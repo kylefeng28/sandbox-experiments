@@ -1,6 +1,7 @@
 """Shared policy for the wxguard launchers. Run with Python -I -S."""
 import argparse
 import ctypes
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -38,7 +39,10 @@ def attribute(fd, name, value, create=False):
     if MAC:
         libc = ctypes.CDLL(None, use_errno=True)
         if value is None:
-            result = libc.fgetxattr(fd, name.encode(), None, ctypes.c_size_t(0), 0, 0)
+            buf = ctypes.create_string_buffer(65536)
+            result = libc.fgetxattr(fd, name.encode(), buf, ctypes.c_size_t(len(buf)), 0, 0)
+            if result >= 0:
+                return buf.raw[:result]
         else:
             result = libc.fsetxattr(fd, name.encode(), value, ctypes.c_size_t(len(value)),
                                     0, 2 if create else 0)
@@ -46,7 +50,7 @@ def attribute(fd, name, value, create=False):
             err = ctypes.get_errno()
             raise OSError(err, os.strerror(err))
     elif value is None:
-        os.getxattr(fd, name)
+        return os.getxattr(fd, name)
     else:
         os.setxattr(fd, name, value, os.XATTR_CREATE if create else 0)
 
@@ -72,20 +76,43 @@ def bounded(stream):
     return data
 
 
-def regular(path):
+def regular(path, inspect=False):
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise Denied("expected a regular file")
+        if inspect:
+            describe_attributes(fd)
         return bounded(stream)
 
 
-def signed(original, snapshot):
+def describe_attributes(fd):
+    origin = "com.apple.metadata:kMDItemWhereFroms" if MAC else "user.xdg.origin.url"
+    for name in (MARK, origin):
+        try:
+            raw = attribute(fd, name, None)
+        except OSError as error:
+            missing = error.errno in (errno.ENODATA, getattr(errno, "ENOATTR", None))
+            value = "absent" if missing else f"unavailable ({error.strerror})"
+        else:
+            if MAC and name == origin:
+                try:
+                    value = ascii(plistlib.loads(raw))
+                except (plistlib.InvalidFileException, ValueError, TypeError):
+                    value = "invalid plist"
+            else:
+                value = ascii(raw.decode(errors="replace"))
+        print(f"{name}: {value[:1024]}")
+
+
+def signed(original, snapshot, report):
     # Verify the copy that will run. Never search the caller's PATH for verifiers.
+    found = False
     for ext in (".minisig", ".sig", ".asc"):
         sidecar = Path(str(original) + ext)
         if not sidecar.is_file():
             continue
+        found = True
         sig = snapshot.parent / "signature"
         sig.write_bytes(regular(sidecar))
         if ext == ".minisig":
@@ -93,23 +120,79 @@ def signed(original, snapshot):
                         for pub in (POLICY / "minisign_keys").glob("*.pub")]
         else:
             ring = POLICY / "trusted.gpg"
-            commands = [["gpgv", "--keyring", ring, sig, snapshot]] if ring.is_file() else []
+            commands = [["gpgv", "--status-fd", "1", "--keyring", ring, sig, snapshot]] if ring.is_file() else []
+        if not commands:
+            report(f"Signature {ext}: no trusted public keys configured")
+            continue
         for command in commands:
             tool = ROOT / "real" / command[0]
-            if tool.exists():
+            if not tool.exists():
+                report(f"Signature {ext}: {command[0]} unavailable")
+                break
+            else:
                 result = subprocess.run([tool, *command[1:]], stdin=subprocess.DEVNULL,
-                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                         timeout=10, env={"PATH": "/usr/bin:/bin"})
                 if result.returncode == 0:
+                    key = ascii(command[-1].name)
+                    if ext != ".minisig":
+                        match = re.search(rb"^\[GNUPG:\] VALIDSIG ([0-9A-F]+) ", result.stdout, re.M)
+                        key = match[1].decode() if match else "trusted.gpg"
+                    report(f"Signature {ext}: verified with public key {key}")
                     return True
+        else:
+            report(f"Signature {ext}: verification failed")
+    if not found:
+        report("Signature: no detached signature")
     return False
 
 
-def approve(data, reason, original=None, snapshot=None):
-    if original and signed(original, snapshot):
-        return
+def trusted(data, original, snapshot, report=None):
+    verified = original is not None and signed(original, snapshot, report or (lambda _: None))
     digest = hashlib.sha256(data).hexdigest()
-    if digest in entries("allowed_hashes.txt"):
+    if verified and not report:
+        return True, digest
+    try:
+        matched = digest in entries("allowed_hashes.txt")
+    except OSError:
+        if not verified:
+            raise
+        report("Hash allowlist: unavailable")
+        return True, digest
+    if report:
+        report("SHA-256: " + digest)
+        report("Hash allowlist: " + ("match" if matched else "no match"))
+    return verified or matched, digest
+
+
+def approval_disabled():
+    return os.geteuid() == 0 or os.getenv("WXGUARD_DENY") == "1"
+
+
+def show(path):
+    print("File:", ascii(str(path)))
+    data = regular(path, inspect=True)
+    with tempfile.TemporaryDirectory(prefix="wxguard-", dir="/tmp") as folder:
+        snapshot = Path(folder) / "entry"
+        snapshot.write_bytes(data)
+        allowed, _ = trusted(data, path, snapshot, print)
+    if allowed:
+        print("Decision: ALLOW")
+        return 0
+    if not approval_disabled():
+        try:
+            with open("/dev/tty", "r+b", buffering=0):
+                print("Decision: ASK (one-time approval required)")
+                return 1
+        except OSError:
+            pass
+    print("Decision: DENY (approval unavailable)")
+    return 1
+
+
+def approve(data, reason, original=None, snapshot=None):
+    allowed, digest = trusted(data, original, snapshot)
+    if allowed:
         return
     if original:
         fd = os.open(original, os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDONLY)
@@ -127,7 +210,7 @@ def approve(data, reason, original=None, snapshot=None):
         finally:
             os.close(fd)
     warn(f"untrusted {reason} (SHA-256 {digest})")
-    if os.geteuid() == 0 or os.getenv("WXGUARD_DENY") == "1":
+    if approval_disabled():
         raise Denied("approval disabled")
     try:
         with open("/dev/tty", "r+b", buffering=0) as tty:
@@ -314,11 +397,15 @@ TOOLS = "curl wget bash sh zsh fish python python3 lua node perl".split()
 def main():
     parser = argparse.ArgumentParser(prog="wxguard", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    preview = commands.add_parser("show", help="preview file trust without marking or running it")
+    preview.add_argument("file", type=Path)
     run = commands.add_parser("exec", help="run a tool through wxguard policy")
     # Capture the tool together with its arguments so argparse preserves its "--".
     run.add_argument("argv", nargs=argparse.REMAINDER, metavar="TOOL [ARGS...]",
                      help=", ".join([*TOOLS, "source"]))
     options = parser.parse_args()
+    if options.command == "show":
+        return show(options.file)
     if not options.argv or options.argv[0] not in [*TOOLS, "source"]:
         run.error("expected a supported tool")
     return execute(options.argv[0], options.argv[1:])

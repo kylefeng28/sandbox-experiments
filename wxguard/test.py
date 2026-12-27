@@ -72,6 +72,23 @@ class GuardTests(unittest.TestCase):
         self.file.write_bytes(b"exit 23")
         self.call("sh", self.file, code=126)
 
+    def test_show(self):
+        path = self.base / "inspect"
+        path.write_bytes(SCRIPT)
+        result = self.call("wxguard", "show", path, code=1).stdout
+        self.assertIn(b"Decision: DENY", result)
+        self.assertIn(b"no detached signature", result)
+        self.assertIn(b"Hash allowlist: no match", result)
+        with path.open("rb") as f:
+            guard.mark(f.fileno(), "https://example.org/test")
+        self.trust()
+        result = self.call("wxguard", "show", path).stdout
+        self.assertIn(b"https://example.org/test", result)
+        self.assertIn(b"Hash allowlist: match", result)
+        self.assertIn(b"Decision: ALLOW", result)
+        self.assertEqual(path.read_bytes(), SCRIPT)
+        self.marked(path)
+
     def test_stream(self):
         self.call("bash", "-s", "--", "arg", data=SCRIPT, code=126)
         self.trust()
@@ -150,9 +167,13 @@ class GuardTests(unittest.TestCase):
             gpg("--quick-generate-key", "WX Test <wx@example.invalid>", "ed25519", "sign", "1d")
             (self.root/"policy/trusted.gpg").write_bytes(gpg("--export"))
             gpg("--detach-sign", str(self.file))
+            preview = self.call("wxguard", "show", self.file).stdout
+            self.assertRegex(preview, rb"verified with public key [0-9A-F]{40}")
             self.assertEqual(self.call("sh", self.file, "signed").stdout, b"reviewed:signed")
             self.file.write_bytes(b"exit 23")
             self.call("sh", self.file, code=126)
+            preview = self.call("wxguard", "show", self.file, code=1).stdout
+            self.assertIn(b"verification failed", preview)
             Path(str(self.file)+".sig").unlink()
 
     def test_args(self):
