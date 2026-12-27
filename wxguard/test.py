@@ -239,13 +239,28 @@ finally:
                 self.trust()
                 self.assertEqual(subprocess.check_output(args, env=env), b"reviewed:yes")
 
+    def check_origin(self, path):
+        with path.open("rb") as stream:
+            if guard.MAC:
+                raw = guard.attribute(stream.fileno(), "com.apple.metadata:kMDItemWhereFroms", None)
+                self.assertEqual(plistlib.loads(raw), [self.url])
+            else:
+                self.assertEqual(os.getxattr(stream.fileno(), "user.xdg.origin.url"), self.url.encode())
+
+    def test_linux_origin(self):
+        with patch.object(guard.sys, "platform", "linux"), patch.object(guard, "MAC", False), \
+                patch.object(guard, "attribute") as write:
+            guard.mark(1, self.url)
+            write.assert_called_with(1, "user.xdg.origin.url", self.url.encode())
+
     def test_download(self):
         for name, flag in (("curl", "-o"), ("wget", "-O")):
             if not (self.root/"bin"/name).exists():
                 continue
             dest = self.base / name
-            self.call(name, flag, dest, self.url+"?token=test")
+            self.call(name, flag, dest, self.url+"?token=test#section")
             self.marked(dest)
+            self.check_origin(dest)
             self.assertEqual(dest.read_bytes(), SCRIPT)
             self.call(name, flag, dest, self.url, code=126)
             self.assertEqual(self.call(name, flag, "-", self.url, code=126).stdout, b"")
@@ -253,15 +268,17 @@ finally:
         self.assertEqual(self.call("curl", "-fsSL", self.url).stdout, SCRIPT)
         self.call("curl", "-O", self.url)
         self.marked(self.base / "run.sh")
+        self.check_origin(self.base / "run.sh")
         self.call("curl", "-o", "missing", self.url[:-6]+"bad", code=22)
         self.assertFalse((self.base/"missing").exists())
 
     def test_redirect(self):
         path = self.base/"redirect"
         with path.open("wb") as out:
-            proc = self.call("curl", self.url, out=out)
+            proc = self.call("curl", self.url+"?token=test#section", out=out)
         self.assertIn(b"stdout is a file", proc.stderr)
         self.marked(path)
+        self.check_origin(path)
 
     def test_install_collision(self):
         self.trust()

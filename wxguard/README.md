@@ -203,7 +203,7 @@ The omitted prompt helper accepts `y` once, `a` to save approval, and denies
 on `n`, Enter or an unavailable terminal.
 
 **curl sends the bytes.** Assume one unlisted URL. The omitted parser sets
-`url`, strips the query and fragment for `origin`, and resolves `-o` or `-O`
+`url` and resolves `-o` or `-O`
 to an absolute `output` path, using `-` for stdout. For a named download,
 the temporary file lives beside the destination so it can be published
 with a hard link after both attributes are set.
@@ -211,6 +211,7 @@ with a hard link after both attributes are set.
 ```bash
 #!/bin/bash
 set -eu
+origin=${url%%[?#]*}  # Don't store query strings or fragments in xattrs.
 mark_download() {
     local file=$1 origin=$2 stamp plist
     case $(uname -s) in
@@ -247,13 +248,21 @@ if [[ $output != - ]]; then
     publish_without_overwrite "$buf" "$output"  # guard.py uses os.link
 else
     if [[ -f /dev/stdout ]]; then
-        mark_open_fd 1 "$origin"  # same attributes on the already-open file
+        if [[ $(uname -s) == Linux ]]; then
+            mark_download /proc/self/fd/1 "$origin"
+        else
+            mark_open_fd 1 "$origin"  # macOS fsetxattr
+        fi
     elif [[ ! -t 1 ]]; then
         approve "$buf" 'curl stream to downstream process' 'Allow? [y] once, [N] deny' || exit 126
     fi
     cat "$buf"
 fi
 ```
+
+On Linux, inspect either a named or redirected download with
+`getfattr -n user.xdg.origin.url -- ./demo.sh`. Pipes have no persistent
+download file to tag.
 
 In a pipeline, curl asks before releasing unknown bytes. Only after release
 can Bash check those bytes and ask for execution approval. The prompts use

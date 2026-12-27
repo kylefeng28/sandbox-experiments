@@ -78,17 +78,19 @@ def attribute(fd, name, value, create=False):
 
 
 MARK = "com.apple.quarantine" if MAC else "user.quarantine"
+ORIGIN_XATTR = {
+    "linux": "user.xdg.origin.url",
+    "darwin": "com.apple.metadata:kMDItemWhereFroms",
+}
 
 
 def mark(fd, origin=None):
     value = f"0083;{int(time.time()):x};wxguard;{uuid.uuid4()}".encode() if MAC else b"1"
     attribute(fd, MARK, value, create=True)
-    if origin:
-        if MAC:
-            attribute(fd, "com.apple.metadata:kMDItemWhereFroms",
-                      plistlib.dumps([origin], fmt=plistlib.FMT_BINARY))
-        else:
-            attribute(fd, "user.xdg.origin.url", origin.encode())
+    if origin and sys.platform in ORIGIN_XATTR:
+        encoded = (plistlib.dumps([origin], fmt=plistlib.FMT_BINARY)
+                   if MAC else origin.encode("utf-8"))
+        attribute(fd, ORIGIN_XATTR[sys.platform], encoded)
 
 
 def bounded(stream):
@@ -109,8 +111,8 @@ def regular(path, inspect=False):
 
 
 def describe_attributes(fd):
-    origin = "com.apple.metadata:kMDItemWhereFroms" if MAC else "user.xdg.origin.url"
-    for name in (MARK, origin):
+    origin = ORIGIN_XATTR.get(sys.platform)
+    for name in ([MARK, origin] if origin else [MARK]):
         try:
             raw = attribute(fd, name, None)
         except OSError as error:
