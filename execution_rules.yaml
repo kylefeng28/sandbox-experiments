@@ -1,0 +1,395 @@
+rules:
+  # Main applications from approve-app.sh. Pin unsigned launchers by hash.
+  - type: signingid
+    path: "/Applications/AlDente.app"
+    identifier: 3WVC84GB99:com.apphousekitchen.aldente-pro
+  - type: signingid
+    path: "/Applications/Anki.app"
+    identifier: ZL66D3NMZM:net.ankiweb.anki
+  - type: signingid
+    path: "/Applications/AnythingLLM.app"
+    identifier: 35S2NMU3G4:com.anythingllm
+  - type: signingid
+    path: "/Applications/Apple Configurator.app"
+    identifier: 4WXS7A4F54:com.apple.configurator.ui
+  - type: signingid
+    path: "/Applications/Audacity.app"
+    identifier: AWEYX923UX:org.audacityteam.audacity
+  - type: signingid
+    path: "/Applications/Audible.app"
+    identifier: 5WD9C99DFM:com.audible.iphone
+  - type: signingid
+    path: "/Applications/Backblaze.app"
+    identifier: G4K4BQ7S8J:com.backblaze.Backblaze
+  - type: signingid
+    path: "/Applications/BackblazeRestore.app"
+    identifier: G4K4BQ7S8J:com.backblaze.BackblazeRestore
+  - type: binary
+    path: "/Applications/Barrier.app"
+    identifier: 07213b52a529a4d463d861858d7925fa71c2e11987aa1570da6bbf1bf874aefd
+  - type: signingid
+    path: "/Applications/Bitwarden.app"
+    identifier: LTZ2PFU5D6:com.bitwarden.desktop
+  - type: signingid
+    path: "/Applications/Blender.app"
+    identifier: 68UA947AUU:org.blenderfoundation.blender
+  - type: signingid
+    path: "/Applications/Brave Browser.app"
+    identifier: KL8N8XSYF4:com.brave.Browser
+  - type: signingid
+    path: "/Applications/Bridgeplay.app"
+    identifier: AF38EA29BA:com.bridgeplay.Bridgeplay
+  - type: signingid
+    path: "/Applications/Discord.app"
+    identifier: 53Q6R32WPB:com.hnc.Discord
+  - type: signingid
+    path: "/Applications/Dropbox.app"
+    identifier: G7HH3F8CAK:com.getdropbox.dropbox
+  - type: signingid
+    path: "/Applications/Element.app"
+    identifier: 7J4U792NQT:im.riot.app
+  - type: signingid
+    path: "/Applications/ente.app"
+    identifier: 6Z68YJY9Q2:io.ente.bhari-frame
+  - type: signingid
+    path: "/Applications/Etcher.app"
+    identifier: 66H43P8FRG:io.balena.etcher
+  - type: signingid
+    path: "/Applications/Firefox Developer Edition.app"
+    identifier: 43AQ936H96:org.mozilla.firefoxdeveloperedition
+  - type: signingid
+    path: "/Applications/Firefox.app"
+    identifier: 43AQ936H96:org.mozilla.firefox
+  - type: signingid
+    path: "/Applications/Google Chrome.app"
+    identifier: EQHXZ8M8AV:com.google.Chrome
+  - type: signingid
+    path: "/Applications/GrandPerspective.app"
+    identifier: 3Z75QZGN66:net.sourceforge.grandperspectiv
+  - type: signingid
+    path: "/Applications/Hex Fiend.app"
+    identifier: QK92QP33YN:com.ridiculousfish.HexFiend
+  - type: signingid
+    path: "/Applications/iTerm.app"
+    identifier: H7V7XYVQ7D:com.googlecode.iterm2
+  - type: signingid
+    path: "/Applications/iTermBrowserPlugin.app"
+    identifier: H7V7XYVQ7D:com.googlecode.iterm2.iTermBrowserPlugin
+  - type: signingid
+    path: "/Applications/JetBrains Toolbox.app"
+    identifier: 2ZEFAR8TH3:com.jetbrains.toolbox
+  - type: signingid
+    path: "/Applications/Karabiner-Elements.app"
+    identifier: G43BCU2T37:org.pqrs.Karabiner-Elements.Settings
+  - type: signingid
+    path: "/Applications/Karabiner-EventViewer.app"
+    identifier: G43BCU2T37:org.pqrs.Karabiner-EventViewer
+  - type: signingid
+    path: "/Applications/Karaoke Mugen.app"
+    identifier: TZS45735P7:KaraokeMugen
+  - type: signingid
+    path: "/Applications/Keka.app"
+    identifier: 4FG648TM2A:com.aone.keka
+  - type: signingid
+    path: "/Applications/KeyboardCleanTool.app"
+    identifier: DAFVSXZ82P:com.hegenberg.KeyboardCleanTool
+  - type: signingid
+    path: "/Applications/Kindle.app"
+    identifier: 94KV3E626L:com.amazon.Kindle
+  - type: signingid
+    path: "/Applications/KiroCrew.app"
+    identifier: 94KV3E626L:com.amazon.kiro.crew
+  - type: signingid
+    path: "/Applications/LINE.app"
+    identifier: VUTU7AKEUR:jp.naver.line.mac
+  - type: binary
+    path: "/Applications/love.app"
+    identifier: 9614910bafc9a95023bf664bded04e724d22f864af951375747b39df8455d732
+  - type: signingid
+    path: "/Applications/MediBangPaintPro.app"
+    identifier: 5EREH8793V:com.medibang.cloudalpaca
+  - type: signingid
+    path: "/Applications/MEGAsync.app"
+    identifier: T9RH74Y7L9:mega.mac
+  - type: signingid
+    path: "/Applications/Minecraft.app"
+    identifier: HR992ZEAE6:com.mojang.minecraftlauncher
+  - type: signingid
+    path: "/Applications/Mitmproxy Redirector.app"
+    identifier: S8XHQB96PW:org.mitmproxy.macos-redirector
+  - type: signingid
+    path: "/Applications/Monolingual.app"
+    identifier: ADVP2P7SJK:com.github.IngmarStein.Monolingual
+  - type: signingid
+    path: "/Applications/Mullvad VPN.app"
+    identifier: CKG9MXH72F:net.mullvad.vpn
+  - type: signingid
+    path: "/Applications/Muse Hub.app"
+    identifier: K822U9GYSM:com.muse.hub
+  - type: signingid
+    path: "/Applications/MuseScore 3.app"
+    identifier: 6EPAF2X3PR:org.musescore.MuseScore
+  - type: signingid
+    path: "/Applications/MuseScore 4.app"
+    identifier: 6EPAF2X3PR:org.musescore.MuseScore
+  - type: signingid
+    path: "/Applications/NordVPN.app"
+    identifier: W5W395V82Y:com.nordvpn.macos
+  - type: signingid
+    path: "/Applications/Numbers.app"
+    identifier: 74J34U3R6X:com.apple.iWork.Numbers
+  - type: signingid
+    path: "/Applications/Numi.app"
+    identifier: 4BT8G3UCSZ:com.dmitrynikolaev.numi
+  - type: signingid
+    path: "/Applications/OBS.app"
+    identifier: 2MMRE5MTB8:com.obsproject.obs-studio
+  - type: binary
+    path: "/Applications/OmniDiskSweeper.app"
+    identifier: 16762464a91359b899d7e8434a1614cb07735b9615f522b7105e05f26dd0dd9c
+  - type: binary
+    path: "/Applications/OnyX.app"
+    identifier: 4e5aca980d89ac6b90239721afde9cea7f0a7f2b8c79e462783815a85a161cee
+  - type: binary
+    path: "/Applications/Paintbrush.app"
+    identifier: a28014957abdf9615f4e50fa4317787a0a84ec4bf378222020b5ad33bbd8c369
+  - type: signingid
+    path: "/Applications/Parsec.app"
+    identifier: Y9MY52XZDB:tv.parsec.www
+  - type: signingid
+    path: "/Applications/QQ.app"
+    identifier: FN2V63AD2J:com.tencent.qq
+  - type: signingid
+    path: "/Applications/Rectangle.app"
+    identifier: XSYZ3E4B7D:com.knollsoft.Rectangle
+  - type: signingid
+    path: "/Applications/Resilio Sync.app"
+    identifier: 2953Z5SZSK:com.resilio.Sync
+  - type: signingid
+    path: "/Applications/RetroArch.app"
+    identifier: UK699V5ZS8:com.libretro.dist.RetroArch
+  - type: binary
+    path: "/Applications/Safari.app"
+    identifier: d1410b913cf0519c3618e70cdc912010b121379739ad794dbf2bbaba253be960
+  - type: signingid
+    path: "/Applications/Santa.app"
+    identifier: ZMCG7MLDV9:com.northpolesec.santa
+  - type: signingid
+    path: "/Applications/Signal.app"
+    identifier: U68MSDN6DR:org.whispersystems.signal-desktop
+  - type: signingid
+    path: "/Applications/Sill.app"
+    identifier: 9B2KKVM937:me.saffer.sill.mac
+  - type: binary
+    path: "/Applications/Skim.app"
+    identifier: 372194b11281b471f3f008af2a65eca0c31dde7a73a334f3335957ef4a17ae09
+  - type: signingid
+    path: "/Applications/Spotify.app"
+    identifier: 2FNC3A47ZF:com.spotify.client
+  - type: binary
+    path: "/Applications/Steam.app"
+    identifier: c36ff8950204d5523302fcacc46d4883e2441faaf86c8ebce556869883b987e3
+  - type: signingid
+    path: "/Applications/Sync.app"
+    identifier: 7QR39CMJ3W:com.sync.desktop
+  - type: signingid
+    path: "/Applications/Syncthing.app"
+    identifier: LQE5SYM783:com.github.xor-gate.syncthing-macosx
+  - type: signingid
+    path: "/Applications/Synthesia.app"
+    identifier: 44699B4AKX:com.synthesiallc.synthesia
+  - type: signingid
+    path: "/Applications/Tailscale.app"
+    identifier: W5364U7YZB:io.tailscale.ipn.macsys
+  - type: signingid
+    path: "/Applications/TeamViewer.app"
+    identifier: H7UGFBUGV6:com.teamviewer.TeamViewer
+  - type: signingid
+    path: "/Applications/Ukelele.app"
+    identifier: 3YE4W86L3G:org.sil.ukelele
+  - type: signingid
+    path: "/Applications/Unsloth.app"
+    identifier: 4RAD85856P:ai.unsloth.studio
+  - type: signingid
+    path: "/Applications/Webex.app"
+    identifier: DE8Y96K9QP:Cisco-Systems.Spark
+  - type: signingid
+    path: "/Applications/WeChat.app"
+    identifier: 5A4RE8SF68:com.tencent.xinWeChat
+  - type: signingid
+    path: "/Applications/WireGuard.app"
+    identifier: L82V4Y2P3C:com.wireguard.macos
+  - type: signingid
+    path: "/Applications/ZeroTier.app"
+    identifier: 8ZD9JUCZ4V:com.zerotier.ZeroTier-UI
+  - type: signingid
+    path: "/Applications/zoom.us.app"
+    identifier: BJ4HAAB9B3:us.zoom.xos
+  # Nested bundle and standalone tools checked on this Mac.
+  - type: signingid
+    path: "/Applications/Microsoft Remote Desktop.localized/Microsoft Remote Desktop.app"
+    identifier: UBF8T346G9:com.microsoft.rdc.macos
+  - type: signingid
+    path: "~/.local/bin/codex"
+    identifier: 2DC432GLL2:codex
+  - type: signingid
+    path: "~/.local/bin/uvx"
+    identifier: 2DC432GLL2:sh.astral.uvx
+  # Additional signed processes from santa-export.json, including Steam proper.
+  - type: signingid
+    glob: "/Applications/Brave Browser.app/Contents/Frameworks/Brave Browser Framework.framework/Versions/*/Helpers/Brave Browser Helper (Aperitif Renderer).app/Contents/MacOS/Brave Browser Helper (Aperitif Renderer)"
+    identifier: KL8N8XSYF4:com.brave.Browser.helper.renderer
+  - type: signingid
+    path: "/Library/Backblaze.bzpkg/bzfilelist"
+    identifier: G4K4BQ7S8J:bzfilelist
+  - type: signingid
+    glob: "~/.local/share/mise/installs/node/*/bin/node"
+    identifier: HX7739G8FX:node
+  - type: signingid
+    glob: "~/Library/Application Support/discord/app-*/Discord.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Helpers/chrome_crashpad_handler"
+    identifier: 53Q6R32WPB:chrome_crashpad_handler
+  - type: signingid
+    glob: "~/Library/Application Support/discord/app-*/Discord.app/Contents/Frameworks/Discord Helper.app/Contents/MacOS/Discord Helper"
+    identifier: 53Q6R32WPB:com.hnc.Discord.helper
+  - type: signingid
+    glob: "~/Library/Application Support/discord/app-*/Discord.app/Contents/Frameworks/Discord Helper (Renderer).app/Contents/MacOS/Discord Helper (Renderer)"
+    identifier: 53Q6R32WPB:com.hnc.Discord.helper.Renderer
+  - type: signingid
+    path: "~/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/steam_osx"
+    identifier: MXGJJ98X76:com.valvesoftware.steam
+  - type: signingid
+    path: "~/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/Frameworks/Breakpad.framework/Versions/A/Resources/crash_report_sender.app/Contents/MacOS/crash_report_sender"
+    identifier: MXGJJ98X76:com.Breakpad.crash_report_sender
+  - type: signingid
+    path: "~/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/Frameworks/Steam Helper.app/Contents/MacOS/Steam Helper"
+    identifier: MXGJJ98X76:com.valvesoftware.steam.helper
+  - type: signingid
+    path: "~/Library/Application Support/bridgeplay/appinfo"
+    identifier: AF38EA29BA:com.bridgeplay.appinfo
+  - type: signingid
+    glob: "~/Library/Application Support/Dropbox/DropboxUpdater/*/DropboxUpdater.app/Contents/MacOS/DropboxUpdater"
+    identifier: G7HH3F8CAK:com.dropbox.DropboxUpdater
+  - type: signingid
+    path: "/Applications/MEGAsync.app/Contents/MacOS/MEGAupdater"
+    identifier: T9RH74Y7L9:MEGAupdater
+  - type: signingid
+    path: "/Library/Backblaze.bzpkg/bztransmit"
+    identifier: G4K4BQ7S8J:bztransmit
+  - type: signingid
+    glob: "/Applications/Brave Browser.app/Contents/Frameworks/Brave Browser Framework.framework/Versions/*/Helpers/Brave Browser Helper (Aperitif).app/Contents/MacOS/Brave Browser Helper (Aperitif)"
+    identifier: KL8N8XSYF4:com.brave.Browser.helper
+  - type: signingid
+    path: "/Library/Application Support/Microsoft/MAU2.0/Microsoft AutoUpdate.app/Contents/MacOS/Microsoft Update Assistant.app/Contents/MacOS/Microsoft Update Assistant"
+    identifier: UBF8T346G9:com.microsoft.autoupdate.fba
+  - type: signingid
+    path: "/Library/PrivilegedHelperTools/com.microsoft.autoupdate.helper"
+    identifier: UBF8T346G9:com.microsoft.autoupdate.helper
+  - type: signingid
+    path: "/Library/Application Support/Adobe/ARMDC/Application/Acrobat Update Helper.app/Contents/MacOS/Acrobat Update Helper"
+    identifier: JQ525L2MZD:com.adobe.ARMDCHelper
+  - type: signingid
+    glob: "~/Library/Application Support/iTerm2/iTermServer-*"
+    identifier: H7V7XYVQ7D:iTermServer
+  - type: signingid
+    path: "/Applications/iTerm.app/Contents/XPCServices/pidinfo.xpc/Contents/MacOS/pidinfo"
+    identifier: H7V7XYVQ7D:com.iterm2.pidinfo
+  - type: signingid
+    path: "~/Applications/Zed.app/Contents/MacOS/zed"
+    identifier: MQ55VZLNZQ:dev.zed.Zed
+  - type: signingid
+    path: "/Applications/Karabiner-Elements.app/Contents/Helpers/Karabiner-Core-Service.app/Contents/MacOS/Karabiner-Core-Service"
+    identifier: G43BCU2T37:org.pqrs.Karabiner-Core-Service
+  - type: signingid
+    path: "/Applications/Karabiner-Elements.app/Contents/Helpers/Karabiner-Elements Privileged Daemons v3.app/Contents/MacOS/Karabiner-Elements Privileged Daemons v3"
+    identifier: G43BCU2T37:org.pqrs.Karabiner-Elements-Privileged-Daemons-v3
+  - type: signingid
+    path: "/Applications/Karabiner-Elements.app/Contents/Helpers/Karabiner-Elements Non-Privileged Agents v3.app/Contents/MacOS/Karabiner-Elements Non-Privileged Agents v3"
+    identifier: G43BCU2T37:org.pqrs.Karabiner-Elements-Non-Privileged-Agents-v3
+  - type: signingid
+    path: "/Applications/Dropbox.app/Contents/PlugIns/garcon.appex/Contents/MacOS/garcon"
+    identifier: G7HH3F8CAK:com.getdropbox.dropbox.garcon
+  - type: signingid
+    path: "/Applications/MEGAsync.app/Contents/PlugIns/MEGAShellExtFinder.appex/Contents/MacOS/MEGAShellExtFinder"
+    identifier: T9RH74Y7L9:mega.mac.MEGAShellExtFinder
+  - type: signingid
+    glob: "~/.codex/packages/app-server-daemon/releases/*/bin/codex-code-mode-host"
+    identifier: 2DC432GLL2:codex-code-mode-host
+  - type: signingid
+    path: "~/.local/bin/uv"
+    identifier: 2DC432GLL2:sh.astral.uv
+  - type: signingid
+    path: "/opt/homebrew/bin/claude"
+    identifier: Q6L2SF6YDW:com.anthropic.claude-code
+  - type: signingid
+    path: "~/.local/bin/claude"
+    identifier: Q6L2SF6YDW:com.anthropic.claude-code
+  # Frequently updated binaries. Review each new hash before approving.
+  - type: binary
+    path: "~/.local/bin/hermes"
+  - type: binary
+    path: "~/.local/bin/muse"
+  - type: binary
+    path: "~/.local/bin/unpipe"
+  - type: binary
+    path: "/opt/homebrew/bin/mise"
+  - type: binary
+    path: "~/.cargo/bin/rustup"
+  - type: binary
+    path: "~/.local/share/nvim/mason/packages/shellcheck/shellcheck"
+  - type: binary
+    path: "~/.local/share/uv/python/cpython-3.13.5-macos-aarch64-none/bin/python3.13"
+  - type: binary
+    path: "/opt/homebrew/Cellar/llvm/23.1.8/bin/llvm-objcopy"
+  - type: binary
+    path: "~/Library/Application Support/Zed/languages/rust-analyzer/rust-analyzer-2026-12-21"
+  - type: binary
+    path: "/opt/homebrew/Cellar/rust/1.100.1/libexec/rust-analyzer-proc-macro-srv"
+  - type: binary
+    path: "/opt/homebrew/Cellar/python@3.13/3.13.12_1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python"
+  - type: binary
+    path: "~/.local/share/nvim/mason/packages/ruff/ruff-aarch64-apple-darwin/ruff"
+  - type: binary
+    path: "~/.local/share/nvim/mason/packages/lemminx/lemminx"
+  - type: binary
+    path: "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python"
+  - type: binary
+    path: "/opt/homebrew/Library/Homebrew/vendor/portable-ruby/4.0.9/bin/ruby"
+  - type: binary
+    glob: "~/.cargo/bin/*"
+  - type: binary
+    glob: "~/.local/share/mise/installs/*/*/bin/*"
+  # Exclude the separate Homebrew uv and uvx builds without a signing ID.
+  - type: binary
+    glob: "/opt/homebrew/bin/*"
+    regex: '^(?!uvx?$).+'
+  # Trusted build tools, including shims and resolved toolchain binaries.
+  - type: binary
+    path: "/usr/bin/ld"
+    compiler: true
+  - type: binary
+    path: "/usr/bin/codesign"
+    compiler: true
+  - type: binary
+    path: "~/.cargo/bin/cargo"
+    compiler: true
+  - type: binary
+    path: "~/.cargo/bin/rustc"
+    compiler: true
+  - type: binary
+    path: "/opt/homebrew/bin/cargo"
+    compiler: true
+  - type: binary
+    path: "/opt/homebrew/bin/rustc"
+    compiler: true
+  - type: binary
+    xcrun: "ld"
+    compiler: true
+  - type: binary
+    xcrun: "codesign"
+    compiler: true
+  - type: binary
+    rustup: "rustc"
+    compiler: true
+  - type: binary
+    rustup: "cargo"
+    compiler: true

@@ -18,7 +18,53 @@ Use `--config other.yaml` to stage a different complete policy at the same local
 
 See [Santa file access behavior](https://northpole.dev/features/faa/) and [policy examples](https://northpole.dev/cookbook/faa/).
 
-## Execution rules
+## Import execution rules
+
+```sh
+# Offline comparison against your existing export. No sudo required.
+./santa.py --import execution_rules.yaml --dry-run --from-export santa-export.json
+
+# Inspect one command or app with codesign, spctl and Santa.
+./santa.py --info uv /Applications/iTerm.app
+
+# Review against a fresh export from Santa.
+./santa.py --import execution_rules.yaml
+```
+
+Run as your own user so paths and toolchains resolve correctly. Live comparison uses
+`sudo santactl rule --export` even for a live dry run. At the prompt, press Enter
+to cancel, `d` to print commands, or `y` to apply. Explicit `--dry-run` prints commands
+without a prompt. A saved export can only be used for preview.
+
+For a smaller custom file, use the same format as `execution_rules.yaml`.
+
+```yaml
+rules:
+  - type: signingid
+    path: /Applications/iTerm.app
+    identifier: H7V7XYVQ7D:com.googlecode.iterm2
+  - type: binary
+    glob: ~/.local/bin/*
+    regex: '^(mise|my-tool-[0-9]+)$'
+  - type: binary
+    xcrun: ld
+    compiler: true
+```
+
+- `signingid` requires an exact `TEAMID:SigningID`. For publisher-wide approval, use `type: teamid` and a ten-character team identifier. The path verifies the identity. Santa applies the resulting rule wherever that identity runs.
+- `binary` calculates SHA-256 at import. Add `identifier` with a quoted SHA-256 to pin a build. Rerun after updates. Old hashes remain until separately removed.
+- Choose one selector per entry. `path` names one executable or app. `glob` supports `**` and an optional Python `regex` matched against the entire filename before symlink resolution. `xcrun: ld` resolves the selected developer tools linker. `rustup: cargo` resolves the current toolchain.
+- Only reviewed identities are applied. Pinned entries take precedence over ordinary binary globs on the same resolved path. Missing targets and conflicts are reported and skipped. Review glob matches carefully, especially user-writable directories. Anyone able to add programs there can affect the next proposal.
+- The comparison covers exported local rules by type and identifier. It can also detect publisher changes from signing IDs or exported path comments. It does not evaluate every higher-priority rule, static profile rule or Gatekeeper decision. Use `--info` for Santa's reported rule. Existing compiler permissions are preserved. Confirming a compiler promotion can grant transitive trust to build outputs.
+
+The importer rechecks the live export and proposed identities before applying commands individually. If a command fails, earlier changes remain. Run another preview to see what remains. No rules are removed.
+
+The starter file combines `approve-app.sh` with exported app, helper and tool rules.
+It omits transient project build outputs and excludes unsigned Homebrew uv/uvx from the blanket glob.
+Steam's launcher uses a pinned hash and the installed Steam executable uses Valve's signing ID.
+Keep exports private because their comments can contain local paths.
+
+## One-off execution rules
 
 ```sh
 ./santa.py --dry-run --approve "/Applications/Google Chrome.app" /usr/bin/ssh

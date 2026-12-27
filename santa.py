@@ -6,21 +6,23 @@
 """Generate Santa file policy or manage individual local execution rules."""
 import argparse
 import os
-from pathlib import Path
 import plistlib
 import re
 import shlex
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 import yaml
+
+import execution
 
 ROOT = Path(__file__).resolve().parent
 STAGED = ROOT / "file_access_rules.xml"
 DEST = Path("/etc/santa/file_access_rules.xml")
 PREFS = "/Library/Managed Preferences/com.northpolesec.santa.plist"
-SANTACTL = "/usr/local/bin/santactl"
+SANTACTL = execution.SANTACTL
 
 
 class PolicyLoader(yaml.SafeLoader):
@@ -171,12 +173,26 @@ def main():
     actions.add_argument("--install", action="store_true", help="install after generation and lint")
     actions.add_argument("--approve", nargs="+", type=Path, metavar="PATH", help="allow binaries or apps")
     actions.add_argument("--compiler", nargs="+", type=Path, metavar="PATH", help="mark trusted compilers")
+    actions.add_argument("--import", dest="rules", type=Path, metavar="YAML",
+                         help="review and import execution rules")
+    actions.add_argument("--info", nargs="+", metavar="NAME", help="inspect a command, binary or app")
+    parser.add_argument("--from-export", type=Path, help="compare against a saved export (dry runs only)")
     parser.add_argument("--dry-run", action="store_true", help="preview execution rule commands")
     args = parser.parse_args()
-    if args.approve or args.compiler:
+    if args.from_export and not (args.rules and args.dry_run):
+        parser.error("--from-export requires --import and --dry-run")
+    if args.rules:
+        data = yaml.load(args.rules.read_text(), Loader=PolicyLoader)
+        if isinstance(data, dict):
+            fields(data, {"rules"})
+            data = data["rules"]
+        execution.import_rules(data, args.dry_run, args.from_export)
+    elif args.info:
+        execution.inspect(args.info)
+    elif args.approve or args.compiler:
         approve(args.approve or args.compiler, bool(args.compiler), args.dry_run)
     elif args.dry_run:
-        parser.error("--dry-run requires --approve or --compiler. Run without flags to stage only.")
+        parser.error("--dry-run requires --import, --approve or --compiler. Run without flags to stage only.")
     else:
         stage(args.config)
         if args.install:
@@ -186,5 +202,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, yaml.YAMLError, OSError, subprocess.CalledProcessError) as error:
+    except (EOFError, ValueError, yaml.YAMLError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"error: {error}")
