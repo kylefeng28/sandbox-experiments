@@ -28,8 +28,28 @@ class Denied(Exception):
     pass
 
 
-def warn(message):
-    print("wxguard:", message, file=sys.stderr, flush=True)
+LABEL = "wxguard"
+COLORS = {"warning": 33, "blocked": 31, "saved": 32, "prompt": 36}
+
+
+def style(stream, text, kind):
+    if not stream.isatty() or os.getenv("NO_COLOR") or os.getenv("TERM") == "dumb":
+        return text
+    return f"\033[1;{COLORS[kind]}m{text}\033[0m"
+
+
+def log(message, kind="warning"):
+    print(style(sys.stderr, LABEL + ":", kind), message, file=sys.stderr, flush=True)
+
+
+def prompt(tty, reason, digest, data, scope):
+    header = style(tty, f"{LABEL}: Approval required", "prompt")
+    choices = "[y] once, [a] always, [N] deny" if scope else "[y] once, [N] deny"
+    detail = f"  Always applies to {scope}.\n" if scope else ""
+    question = style(tty, f"Allow? {choices}", "prompt")
+    tty.write(f"\n{header}\n  {reason}\n  SHA-256: {digest}\n"
+              f"  First 400 bytes: {data[:400]!r}\n{detail}\n{question} ".encode())
+    return tty.readline(16).strip().lower()
 
 
 def entries(name):
@@ -237,7 +257,7 @@ def remember(original, digest):
             store.write(separator + line + b"\n")
             store.flush()
             os.fsync(fd)
-    warn(f"saved approval in {database}")
+    log(f"saved approval in {database}", "saved")
 
 
 def approve(data, reason, original=None, snapshot=None, *, persist=True):
@@ -250,25 +270,22 @@ def approve(data, reason, original=None, snapshot=None, *, persist=True):
             info = os.fstat(fd)
             try:
                 attribute(fd, MARK, None)
-                warn("quarantine present")
+                log("quarantine present")
             except OSError:
                 if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1:
                     try:
                         mark(fd)
                     except OSError as error:
-                        warn(f"cannot mark local file: {error}")
+                        log(f"cannot mark local file: {error}")
         finally:
             os.close(fd)
-    warn(f"untrusted {reason} (SHA-256 {digest})")
+    log(f"untrusted {reason} (SHA-256 {digest})")
     if approval_disabled():
         raise Denied("approval disabled")
     scope = "this path and SHA-256" if original else "these bytes across inline code and streams"
-    choices = f"y once, a always ({scope}), N deny" if persist else "y once, N deny"
     try:
         with open("/dev/tty", "r+b", buffering=0) as tty:
-            tty.write(f"wxguard: {reason}\nSHA-256: {digest}\nFirst 400 bytes: {data[:400]!r}\n"
-                      f"Allow? [{choices}] ".encode())
-            answer = tty.readline(16).strip().lower()
+            answer = prompt(tty, reason, digest, data, scope if persist else None)
     except OSError as error:
         raise Denied("approval terminal unavailable") from error
     if answer in (b"y", b"yes"):
@@ -334,9 +351,9 @@ def download(name, real, args):
     mode = os.fstat(1).st_mode
     redirected = output == "-" and stat.S_ISREG(mode)
     if redirected:
-        warn("stdout is a file, use curl -o/-O or wget -O for atomic quarantine")
+        log("stdout is a file, use curl -o/-O or wget -O for atomic quarantine")
     elif output == "-" and not os.isatty(1):
-        warn("stdout is a pipe or non-terminal stream")
+        log("stdout is a pipe or non-terminal stream")
     if name == "curl":
         cmd = [real, "-q", "-g", "-f", "--proto", "=http,https", *flags]
         if trusted:
@@ -414,7 +431,7 @@ def runtime(name, real, args):
     kind, index = target(name, args)
     piped = stat.S_ISFIFO(os.fstat(0).st_mode)
     if piped:
-        warn(f"pipe into {name} stdin")
+        log(f"pipe into {name} stdin")
     if kind == "inline":
         approve(os.fsencode(args[index]), f"{name} inline code")
     elif kind == "stdin" and not os.isatty(0):
@@ -559,6 +576,7 @@ def doctor():
 
 
 def main():
+    global LABEL
     parser = argparse.ArgumentParser(prog="wxguard", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="inspect installation, trust stores and platform setup")
@@ -569,12 +587,14 @@ def main():
     run.add_argument("argv", nargs=argparse.REMAINDER, metavar="TOOL [ARGS...]",
                      help=", ".join([*TOOLS, "source"]))
     options = parser.parse_args()
+    LABEL = f"wxguard[{options.command}]"
     if options.command == "doctor":
         return doctor()
     if options.command == "show":
         return show(options.file)
     if not options.argv or options.argv[0] not in [*TOOLS, "source"]:
         run.error("expected a supported tool")
+    LABEL = f"wxguard[{options.argv[0]}]"
     return execute(options.argv[0], options.argv[1:])
 
 
@@ -583,5 +603,5 @@ if __name__ == "__main__":
         status = main()
         sys.exit(status if status >= 0 else 128 - status)
     except (Denied, OSError, ValueError, subprocess.TimeoutExpired) as error:
-        warn("blocked: " + ascii(str(error)))
+        log("blocked: " + ascii(str(error)), "blocked")
         sys.exit(126)

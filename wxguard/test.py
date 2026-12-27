@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest.mock import Mock, patch
 
 import guard
 import install_rules
@@ -81,7 +82,7 @@ sys.argv.pop(0)
 try:
     runpy.run_path(sys.argv[0], run_name="__main__")
 finally:
-    assert b"a always" in tty.write.call_args.args[0]
+    assert b"Allow? [y] once, [a] always, [N] deny" in tty.write.call_args.args[0]
 """
         result = subprocess.run(
             ["/usr/bin/python3", "-IS", "-c", bootstrap, answer, self.root / "guard.py",
@@ -89,6 +90,32 @@ finally:
             env=dict(os.environ, WXGUARD_DENY="0"))
         self.assertEqual(result.returncode, code, result.stderr)
         return result.stdout
+
+    def test_terminal_style(self):
+        tty = Mock()
+        tty.isatty.return_value = True
+        tty.readline.return_value = b"y\n"
+        with patch.dict(os.environ, TERM="xterm", NO_COLOR=""):
+            self.assertEqual(guard.style(tty, "warning", "warning"), "\033[1;33mwarning\033[0m")
+            guard.prompt(tty, "transfer", "digest", b"\033[31m", None)
+            output = tty.write.call_args.args[0]
+            self.assertTrue(output.endswith(b"\033[1;36mAllow? [y] once, [N] deny\033[0m "))
+            self.assertNotIn(b"\033[31m", output)
+            self.assertNotIn(b"[a] always", output)
+        for env in (dict(NO_COLOR="1"), dict(TERM="dumb", NO_COLOR="")):
+            with patch.dict(os.environ, **env):
+                guard.prompt(tty, "test", "digest", SCRIPT, "scope")
+                self.assertNotIn(b"\033", tty.write.call_args.args[0])
+
+    def test_wrapper_labels(self):
+        shell = self.call("sh", data=SCRIPT, code=126)
+        self.assertIn(b"wxguard[sh]: pipe into sh stdin", shell.stderr)
+        self.assertIn(b"wxguard[sh]: blocked:", shell.stderr)
+        self.assertNotIn(b"\033", shell.stderr)
+        self.assertEqual(shell.stdout, b"")
+        curl = self.call("curl", "-s", self.url, code=126)
+        self.assertIn(b"wxguard[curl]: stdout is a pipe", curl.stderr)
+        self.assertNotIn(b"\033", curl.stderr)
 
     def test_always_file(self):
         path = self.base / 'quoted "\t\nscript'

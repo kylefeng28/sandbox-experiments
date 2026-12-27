@@ -117,6 +117,12 @@ even when a controlling terminal exists. Use `set -o pipefail` in Bash/Zsh to
 notice upstream denial when the receiver sees an empty stream. Approvals
 preserve quarantine marks.
 
+Each wrapper labels its own messages on stderr. In `curl | sh`, look for
+`wxguard[curl]` on download warnings and `wxguard[sh]` on execution warnings.
+Terminal labels use yellow for warnings, red for blocks and green for saved
+approvals. A bold cyan **Approval required** prompt asks for a decision.
+Redirected logs stay plain. Set `NO_COLOR=1` to disable styling everywhere.
+
 Enter **y** for one run, **a** or **always** to save and run, or press
 **Enter** to deny. Download release alone offers only once or deny. Saving
 requires a writable, single-link regular policy file owned by your user with
