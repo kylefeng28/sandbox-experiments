@@ -63,6 +63,41 @@ only /usr/bin and /bin, excluding user-managed Homebrew tools. Never run this
 experiment as a privileged command filter. Both installs refuse existing
 directories. A user-writable install offers no protection from that user.
 
+## Inspect the installation and preview execution
+
+```bash
+wxguard doctor
+wxguard show ./demo.sh
+wxguard exec sh ./demo.sh
+```
+
+The installed `bin/wxguard` runs `/usr/bin/python3 -IS "$wx/guard.py" "$@"`.
+The tool wrappers insert `exec TOOL` before the original arguments. Only
+the third example above requests execution. Use `wxguard --help` for usage.
+
+- **doctor** reports the prefix, PATH selection, broken tool links, policy
+  entry counts, key files, verifier availability, inbox and rule paths.
+  It queries systemd for fapolicyd on Linux or lists matching Santa system
+  extensions on macOS. Exit 1 flags broken wrappers or required policy
+  stores, including malformed entries. Optional verifiers, PATH precedence
+  and OS integration are informational. A zero exit does not certify key
+  contents, shell alias resolution or active rule enforcement.
+- **show FILE** checks a regular file without prompting, marking or executing
+  it. It reports the quarantine and origin attributes, SHA-256, hash match
+  and detached signature status. A verified signature identifies the trusted
+  Minisign public key file or OpenPGP signer fingerprint. Public keys live
+  in the policy directory, separate from the script. Exit 0 means ALLOW,
+  1 means ASK or DENY, and 126 means inspection failed. A mark alone never
+  decides trust. Execution checks the bytes again.
+- **exec TOOL ...** applies the same checks as the installed wrapper. Use it
+  explicitly when another executable takes precedence on PATH.
+
+For an older installation, start a shell without the old wrappers on PATH
+and run `./install.sh "$HOME/.local/lib/wxguard-cli"` from this directory.
+Use `"$HOME/.local/lib/wxguard-cli/bin/wxguard" doctor` to inspect the new
+prefix. It starts with empty policy stores. Review any keys and allowlists
+before migrating them. Update the wrappers and guard.py together.
+
 ## What gets checked
 
 | Input | Behavior |
