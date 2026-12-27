@@ -9,9 +9,45 @@ Device Management handles `santa.mobileconfig` separately. Its Santa payload mus
 `FileAccessPolicyPlist` at `/etc/santa/file_access_rules.xml`. The tool leaves the profile intact.
 Use `--config other.yaml` to stage a different complete policy at the same local path.
 
+## Doctor and startup safeguards
+
+```sh
+./santa.py doctor
+./santa.py doctor --from-export santa-export.json
+./santa.py --generate-profile
+```
+
+Doctor reads the managed preferences and follows the configured FAA path.
+An embedded `FileAccessPolicy` takes priority. The command checks the installed file and
+directory permissions, static rules, platform exceptions and core macOS executables.
+It looks for both a platform signing ID and a live Santa platform rule with an allow decision.
+It checks Metal's compiler service because framework libraries may live in the dyld shared cache.
+
+Doctor uses noninteractive sudo for a temporary execution rule export. Use `sudo -v`
+first if credentials are needed. A snapshot replaces only that export. It cannot certify
+current local rules. Exit codes are 0 for passed checks, 1 for incomplete verification,
+and 2 for critical findings. No check guarantees that macOS will boot.
+
+`--generate-profile` stages a checked copy of `santa.mobileconfig` as `generated.mobileconfig`
+alongside the separate FAA plist. It keeps the last repeated metadata fields from the
+source, including its Santa payload identifier. Review before installing through Device Management.
+`--install` only installs the FAA file. It can replace an unsafe external policy.
+
+Generation checks the profile and proposed FAA rules. Execution imports check these,
+the staged plist and the execution export. Real imports also check managed settings
+and the installed FAA policy. Fix critical findings before importing. The tool rejects
+platform and Apple signing ID blocks. It conservatively rejects certificate, team,
+binary and CDHash blocks, CEL policies and blocked path regexes when it cannot
+establish that they spare core services. This may also flag legitimate third-party blocks.
+
+See [Santa configuration precedence](https://northpole.dev/configuration/keys/) and
+[FAA rule types](https://northpole.dev/configuration/faa/).
+
 ## File rules
 
-- Each rule requires `mode`, `paths` and `allow`. Start with `mode: audit` to log violations. Use `enforce` to block them. By default other processes lose both read and write access. Set `allow_read_access: true` to allow everyone to read.
+- Each rule requires `paths` and `allow`. Omit `audit_only` or set it to `true` to log violations. Only opt into enforcement with `audit_only: false` after reviewing events. Legacy `mode: audit` and `mode: enforce` are supported separately.
+- Each generated allowlist includes a standalone `PlatformBinary: true`. **All Apple platform binaries**, including command-line tools, can access matching files subject to ordinary OS controls. These rules cannot isolate cookies or SSH keys from tools such as Apple's cat. The importer never adds this entry to deny lists, where it would have the opposite effect.
+- Enforcement is refused for system roots, broad home scopes and top-level globs. For permitted scopes, enforcement restricts both reads and writes by default. Set `allow_read_access: true` to limit only writes.
 - A plain path matches the specified file or glob. Use `- prefix: /absolute/path/` for a directory tree. Use `~/` for your own home or `/Users/*/` for all users. Santa periodically expands globs, so newly created files can take time to match.
 - Each allow entry is an executable path or a mapping like `{signing_id: "platform:com.apple.ssh"}`. Run `santactl fileinfo --key 'Signing ID' /path/to/App.app` to find a signed app's identity. Reinstall after Homebrew upgrades because the generator resolves symlinks such as nvim to versioned paths.
 - The supplied policy excludes Spotlight from Chrome cookies. SSH protection includes public keys matching `id_*` and can block tools like ssh-add, ssh-keygen and Git's SSH implementations. Allowed editors and their plugins can access keys. Parent directory enforcement can also block moves of containing folders.

@@ -17,11 +17,13 @@ from pathlib import Path
 import yaml
 
 import execution
+import safety
 
 ROOT = Path(__file__).resolve().parent
 STAGED = ROOT / "file_access_rules.xml"
 DEST = Path("/etc/santa/file_access_rules.xml")
-PREFS = "/Library/Managed Preferences/com.northpolesec.santa.plist"
+PREFS = str(safety.PREFS)
+PROFILE = ROOT / "santa.mobileconfig"
 SANTACTL = execution.SANTACTL
 
 
@@ -71,11 +73,17 @@ def process(entry):
 
 
 def watch_item(rule, seen):
-    fields(rule, {"mode", "paths", "allow"}, {"allow_read_access", "parent_directory_protection"})
+    fields(rule, {"paths", "allow"}, {"mode", "audit_only", "allow_read_access", "parent_directory_protection"})
+    if "mode" in rule and "audit_only" in rule:
+        raise ValueError("choose either mode or audit_only")
+    mode = rule.get("mode", "audit")
+    audit = rule.get("audit_only", mode == "audit")
+    if audit is not True and audit is not False:
+        raise ValueError("audit_only must be true or false")
     read = rule.get("allow_read_access", False)
-    if rule["mode"] not in ("audit", "enforce") or not isinstance(read, bool):
+    if mode not in ("audit", "enforce") or not isinstance(read, bool):
         raise ValueError("use mode audit or enforce and a boolean allow_read_access")
-    options = {"AllowReadAccess": read, "AuditOnly": rule["mode"] == "audit",
+    options = {"AllowReadAccess": read, "AuditOnly": audit,
                "RuleType": "PathsWithAllowedProcesses"}
     if "parent_directory_protection" in rule:
         parent = rule["parent_directory_protection"]
@@ -95,7 +103,7 @@ def watch_item(rule, seen):
         seen.add(path)
         paths.append({"Path": path, "IsPrefix": prefix})
     return {"Paths": paths, "Options": options,
-            "Processes": [process(p) for p in entries(rule["allow"])]}
+            "Processes": [safety.PLATFORM.copy(), *(process(p) for p in entries(rule["allow"]))]}
 
 
 def policy(source):
@@ -114,16 +122,49 @@ def policy(source):
             items[name] = watch_item(rule, seen)
         except ValueError as exc:
             raise ValueError(f"{name}: {exc}") from exc
-    return {"Version": data["version"], "WatchItems": items}
+    result = {"Version": data["version"], "WatchItems": items}
+    safety.require_safe(safety.faa_issues(result))
+    return result
 
 
-def stage(config):
-    result = policy(config.read_text(encoding="utf-8"))
+def checked_profile():
+    profile = safety.load_plist(PROFILE)
+    profile.setdefault("PayloadVersion", 1)
+    payload = safety.profile_payload(profile)
+    safety.require_safe(safety.config_issues(payload))
+    if "FileAccessPolicy" in payload or payload.get("FileAccessPolicyPlist") != str(DEST):
+        raise ValueError(f"{PROFILE} must use a separate FileAccessPolicyPlist at {DEST}")
+    return profile
+
+
+def write_plist(result, output):
     with tempfile.TemporaryDirectory(dir=ROOT) as folder:
-        candidate = Path(folder) / STAGED.name
+        candidate = Path(folder) / output.name
         candidate.write_bytes(plistlib.dumps(result, sort_keys=False))
         subprocess.run(["/usr/bin/plutil", "-lint", "-s", candidate], check=True)
-        candidate.replace(STAGED)
+        candidate.replace(output)
+
+
+def check_import(config, dry_run):
+    checked_profile()
+    policy(config.read_text(encoding="utf-8"))
+    safety.require_safe(safety.faa_issues(safety.load_plist(STAGED)))
+    if not dry_run:
+        safety.require_safe(safety.config_issues(safety.load_plist(PREFS), installed=True))
+
+
+def check_execution(rows):
+    safety.require_safe(safety.execution_issues(rows))
+
+
+def stage(config, generate_profile=False):
+    profile = checked_profile()
+    result = policy(config.read_text(encoding="utf-8"))
+    write_plist(result, STAGED)
+    if generate_profile:
+        output = ROOT / "generated.mobileconfig"
+        write_plist(profile, output)
+        print(f"Staged profile in {output}")
     print(f"Lint passed. Staged {len(result['WatchItems'])} rules in {STAGED}")
 
 
@@ -133,6 +174,11 @@ def install():
     ).strip()
     if path != str(DEST):
         raise ValueError(f"managed FileAccessPolicyPlist is {path!r}, expected {DEST}")
+    managed = safety.load_plist(PREFS)
+    if "FileAccessPolicy" in managed:
+        raise ValueError("managed FileAccessPolicy overrides the external plist")
+    safety.require_safe(safety.config_issues(managed))
+    safety.require_safe(safety.faa_issues(safety.load_plist(STAGED)))
     subprocess.run(["sudo", "/usr/bin/install", "-m", "644", "-o", "root", "-g", "wheel",
                     STAGED, DEST], check=True)
     print(f"Installed {DEST}")
@@ -170,6 +216,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "file_access_rules.yaml")
     actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--doctor", action="store_true", help="check installed policies and core OS processes")
+    actions.add_argument("--generate-profile", action="store_true", help="stage a checked generated.mobileconfig and FAA plist")
     actions.add_argument("--install", action="store_true", help="install after generation and lint")
     actions.add_argument("--approve", nargs="+", type=Path, metavar="PATH", help="allow binaries or apps")
     actions.add_argument("--compiler", nargs="+", type=Path, metavar="PATH", help="mark trusted compilers")
@@ -178,15 +226,21 @@ def main():
     actions.add_argument("--info", nargs="+", metavar="NAME", help="inspect a command, binary or app")
     parser.add_argument("--from-export", type=Path, help="compare against a saved export (dry runs only)")
     parser.add_argument("--dry-run", action="store_true", help="preview execution rule commands")
-    args = parser.parse_args()
+    argv = sys.argv[1:]
+    if argv[:1] == ["doctor"]:
+        argv[0] = "--doctor"
+    args = parser.parse_args(argv)
+    if args.doctor:
+        raise SystemExit(safety.doctor(args.from_export))
     if args.from_export and not (args.rules and args.dry_run):
-        parser.error("--from-export requires --import and --dry-run")
+        parser.error("--from-export requires doctor or --import and --dry-run")
     if args.rules:
         data = yaml.load(args.rules.read_text(), Loader=PolicyLoader)
         if isinstance(data, dict):
             fields(data, {"rules"})
             data = data["rules"]
-        execution.import_rules(data, args.dry_run, args.from_export)
+        check_import(args.config, args.dry_run)
+        execution.import_rules(data, args.dry_run, args.from_export, check_existing=check_execution)
     elif args.info:
         execution.inspect(args.info)
     elif args.approve or args.compiler:
@@ -194,7 +248,7 @@ def main():
     elif args.dry_run:
         parser.error("--dry-run requires --import, --approve or --compiler. Run without flags to stage only.")
     else:
-        stage(args.config)
+        stage(args.config, args.generate_profile)
         if args.install:
             install()
 
@@ -202,5 +256,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (EOFError, ValueError, yaml.YAMLError, OSError, subprocess.CalledProcessError) as error:
+    except (EOFError, plistlib.InvalidFileException, ValueError, yaml.YAMLError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"error: {error}")

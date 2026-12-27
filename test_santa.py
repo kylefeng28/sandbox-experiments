@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 import santa
 
-
 SAMPLE = """version: v1
 rules:
   Keys:
@@ -22,7 +21,7 @@ class SantaTests(unittest.TestCase):
         item = santa.policy(SAMPLE)["WatchItems"]["Keys"]
         self.assertTrue(item["Options"]["AuditOnly"])
         self.assertFalse(item["Options"]["AllowReadAccess"])
-        self.assertEqual(item["Processes"], [{"SigningID": "com.apple.ssh", "PlatformBinary": True}])
+        self.assertEqual(item["Processes"], [{"PlatformBinary": True}, {"SigningID": "com.apple.ssh", "PlatformBinary": True}])
 
     def test_bad_input(self):
         for bad in ["mode: typo", "mode: audit\n    mode: enforce", "mod: audit",
@@ -38,17 +37,20 @@ class SantaTests(unittest.TestCase):
                 before = output.read_bytes()
                 items = plistlib.loads(before)["WatchItems"]
                 self.assertTrue(items["ChromeCookies"]["Paths"][0]["IsPrefix"])
-                self.assertFalse(items["SSHKeys"]["Options"]["AuditOnly"])
+                self.assertTrue(items["SSHKeys"]["Options"]["AuditOnly"])
                 config = Path(folder) / "test.yaml"
                 config.write_text(SAMPLE)
-                with patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "plutil")):
-                    with self.assertRaises(subprocess.CalledProcessError):
-                        santa.stage(config)
+                with (
+                    patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "plutil")),
+                    self.assertRaises(subprocess.CalledProcessError),
+                ):
+                    santa.stage(config)
                 self.assertEqual(before, output.read_bytes())
 
+    @patch("safety.load_plist", side_effect=[{}, santa.policy(SAMPLE)])
     @patch("subprocess.run")
     @patch("subprocess.check_output")
-    def test_install(self, read, run):
+    def test_install(self, read, run, load):
         read.return_value = "/wrong/path"
         with self.assertRaises(ValueError):
             santa.install()

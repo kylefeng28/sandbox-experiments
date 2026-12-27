@@ -146,13 +146,14 @@ class Change:
         ]
 
 
-def current_rules(snapshot):
+def current_rules(snapshot, *, noninteractive=False):
     if snapshot:
         data = json.loads(snapshot.read_text())
     else:
         with tempfile.TemporaryDirectory() as folder:
             export = Path(folder) / "rules.json"
-            subprocess.run([*RULE, "--export", export], check=True)
+            command = [RULE[0], "-n", *RULE[1:]] if noninteractive else RULE
+            subprocess.run([*command, "--export", export], check=True)
             data = json.loads(export.read_text())
     if not (
         isinstance(data, dict) and "rules" in data and isinstance(data["rules"], list)
@@ -269,7 +270,7 @@ def plan(specs, existing):
     return list(changes.values())
 
 
-def import_rules(specs, dry_run, snapshot=None):
+def import_rules(specs, dry_run, snapshot=None, *, check_existing=None):
     if snapshot and not dry_run:
         raise ValueError("an export file can only be used with --dry-run")
     if not isinstance(specs, list) or not specs:
@@ -277,6 +278,8 @@ def import_rules(specs, dry_run, snapshot=None):
     for spec in specs:
         validate(spec)
     existing = current_rules(snapshot)
+    if check_existing:
+        check_existing(existing)
     changes = plan(specs, existing)
     if not changes:
         return

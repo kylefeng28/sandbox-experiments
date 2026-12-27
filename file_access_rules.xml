@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Version</key>
-	<string>v0.2</string>
+	<string>v0.3</string>
 	<key>WatchItems</key>
 	<dict>
 		<key>ChromeCookies</key>
@@ -22,12 +22,16 @@
 				<key>AllowReadAccess</key>
 				<false/>
 				<key>AuditOnly</key>
-				<false/>
+				<true/>
 				<key>RuleType</key>
 				<string>PathsWithAllowedProcesses</string>
 			</dict>
 			<key>Processes</key>
 			<array>
+				<dict>
+					<key>PlatformBinary</key>
+					<true/>
+				</dict>
 				<dict>
 					<key>SigningID</key>
 					<string>com.google.Chrome*</string>
@@ -52,14 +56,18 @@
 				<key>AllowReadAccess</key>
 				<false/>
 				<key>AuditOnly</key>
-				<false/>
+				<true/>
 				<key>RuleType</key>
 				<string>PathsWithAllowedProcesses</string>
 				<key>ParentDirectoryProtection</key>
-				<string>enforce</string>
+				<string>audit</string>
 			</dict>
 			<key>Processes</key>
 			<array>
+				<dict>
+					<key>PlatformBinary</key>
+					<true/>
+				</dict>
 				<dict>
 					<key>BinaryPath</key>
 					<string>/usr/bin/ssh</string>
