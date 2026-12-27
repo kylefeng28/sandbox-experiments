@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadDisplayName</key>
+  <string>Santa Configuration</string>
+  <key>PayloadEnabled</key>
+  <true/>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadScope</key>
+  <string>System</string>
+  <key>PayloadUUID</key>
+  <string>963d7789-54dd-4f34-b601-dade87c551f8</string>
+  <key>PayloadIdentifier</key>
+  <string>9656a0c1-d193-46ae-aec6-61f303f15003</string>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>ClientMode</key>
+      <integer>3</integer>
+      <key>Telemetry</key>
+      <array>
+        <string>Everything</string>
+      </array>
+      <key>PayloadDisplayName</key>
+      <string>Santa</string>
+      <key>PayloadIdentifier</key>
+      <string>com.northpolesec.santa.185f5cf4-eae4-47ef-a1dd-06a92ed53f9f</string>
+      <key>PayloadUUID</key>
+      <string>c46c4da3-9c04-44e6-9b51-1f69f30a51fa</string>
+      <key>PayloadType</key>
+      <string>com.northpolesec.santa</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+			<key>StaticRules</key>
+			<array>
+				<dict>
+					<!-- Always allow files signed by North Pole Security Inc -->
+					<key>identifier</key>
+					<string>ZMCG7MLDV9</string>
+					<key>policy</key>
+					<string>ALLOWLIST</string>
+					<key>rule_type</key>
+					<string>TEAMID</string>
+				</dict>
+				<dict>
+					<!-- Always BLOCK the BundleExample.app binary in Santa's testdata files, for testing -->
+					<key>identifier</key>
+					<string>b7c1e3fd640c5f211c89b02c2c6122f78ce322aa5c56eb0bb54bc422a8f8b670</string>
+					<key>policy</key>
+					<string>BLOCKLIST</string>
+					<key>rule_type</key>
+					<string>BINARY</string>
+				</dict>
+			</array>
+			<key>SyncBaseURL</key>
+			<string>https://sync-server-hostname/api/santa/</string>
+			<key>PayloadDisplayName</key>
+			<string>Santa Configuration</string>
+			<key>PayloadIdentifier</key>
+			<string>com.mycompany.santa.359E3C7D-396F-4C45-99E7-F429620B9B21</string>
+			<key>PayloadType</key>
+			<string>com.northpolesec.santa</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+		</dict>
+  </array>
+</dict>
+</plist>
