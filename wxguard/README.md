@@ -42,18 +42,19 @@ The optional OS policies cover a dedicated inbox only.
    quarantine the file. Check with `xattr -l demo.sh` on macOS or
    `getfattr -d demo.sh` on Linux (package `attr`).
 
-4. After reviewing this exact demo, allow its bytes. For Bash or Zsh try the
-   optional interactive hooks too.
+4. Review demo.sh, run the commands below and enter `a` at the first prompt.
+   The Bash/Zsh hooks will reuse the saved file approval.
 
    ```bash
-   /usr/bin/python3 -IS -c 'import hashlib; print(hashlib.sha256(open("demo.sh","rb").read()).hexdigest())' >> "$wx/policy/allowed_hashes.txt"
+   unset WXGUARD_DENY
    sh demo.sh
+   wxguard show demo.sh
    builtin source "$wx/hooks.sh"
    . ./demo.sh
    ```
 
-   Both should print `reviewed`. Edit the file and the hash stops matching.
-   Use `unset WXGUARD_DENY` for prompts. Exit this shell to disable the wrappers
+   Both runs should print `reviewed`. Edit the file or move it to another path
+   and approval is required again. Exit this shell to disable the wrappers
    and hooks. Installation makes no startup-file edits. To uninstall, remove
    only the dedicated installation directory after saving any policy you need.
 
@@ -111,10 +112,16 @@ before migrating them. Update the wrappers and guard.py together.
 A wrapped pipeline can ask twice, for release and execution. Prompts use
 /dev/tty, show an escaped 400-byte preview and SHA-256, and default to denial.
 A preview cannot establish safety. Root, missing controlling terminal or
-`WXGUARD_DENY=1` disables one-time overrides. **Set the variable in automation**
+`WXGUARD_DENY=1` disables prompts. **Set the variable in automation**
 even when a controlling terminal exists. Use `set -o pipefail` in Bash/Zsh to
-notice upstream denial when the receiver sees an empty stream. No approval
-clears a mark or updates policy automatically.
+notice upstream denial when the receiver sees an empty stream. Approvals
+preserve quarantine marks.
+
+Enter **y** for one run, **a** or **always** to save and run, or press
+**Enter** to deny. Download release alone offers only once or deny. Saving
+requires a writable, single-link regular policy file owned by your user with
+no group or other write access. If saving fails, execution is denied. Choose
+`y` on a new attempt for a one-time override on an admin-owned installation.
 
 macOS stores `com.apple.quarantine` and a binary plist in
 `com.apple.metadata:kMDItemWhereFroms`. Linux stores `user.quarantine=1` and
@@ -132,14 +139,23 @@ does not mediate every interpreter read. Windows MOTW is outside this prototype.
    Adjacent `.minisig`, `.sig` and `.asc` files are checked against a snapshot.
    No keys or signatures are fetched. Any configured signer can authorize
    any entrypoint. Rotate and revoke keys manually.
-2. `allowed_hashes.txt` accepts one lowercase SHA-256 digest per line. Trust
-   applies across **all** runtimes, arguments, file paths and streams. A bad
-   or absent signature can still fall back to a hash or one-time approval.
-3. `allowed_domains.txt` accepts exact lowercase HTTPS origins such as
+2. `allowed_files.txt` stores one lowercase SHA-256 digest, a tab and a
+   JSON-quoted absolute path per line. Parent directories are resolved.
+   File execution and source hooks require both fields to match.
+3. `allowed_inline.txt` stores one lowercase SHA-256 digest per line. It covers
+   exact bytes across inline code, interpreter stdin and download streams.
+   Whitespace and trailing newlines count. File approvals never match here.
+4. `allowed_domains.txt` accepts exact lowercase HTTPS origins such as
    `https://downloads.example.org` with no trailing slash. Explicit ports
    must match. No prefix or subdomain matching. Redirects are refused for
    listed origins. This skips only the download pipe prompt. Named downloads
    still get marked, and execution still requires its own check.
+
+**Revoke** an approval by removing its line from the corresponding file.
+Approvals apply across runtimes and arguments within each scope. Old digests
+remain valid if the original content is restored. A verified signature can
+independently authorize a file. Legacy `allowed_hashes.txt` is ignored because
+its entries have no scope. Reapprove reviewed scripts in the new installation.
 
 ### Supported subset and trade-offs
 
