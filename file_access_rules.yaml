@@ -1,0 +1,21 @@
+version: v0.2
+rules:
+  ChromeCookies:
+    mode: enforce
+    paths:
+      - prefix: /Users/*/Library/Application Support/Google/Chrome/*/Cookies
+    allow:
+      - signing_id: EQHXZ8M8AV:com.google.Chrome*
+      # The original policy also allowed Spotlight. Uncomment if needed.
+      # - signing_id: platform:com.apple.mdworker_shared
+      # - signing_id: platform:com.apple.mds
+
+  SSHKeys:
+    mode: enforce  # Set to audit to log violations without blocking.
+    parent_directory_protection: enforce
+    paths:
+      - /Users/*/.ssh/id_*
+    allow:
+      - /usr/bin/ssh
+      - /usr/bin/vim
+      - /opt/homebrew/bin/nvim

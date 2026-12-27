@@ -1,3 +1,40 @@
+# Manage Santa locally
+
+1. Edit `file_access_rules.yaml`. Run `./santa.py` as your own user. The executable uses uv to load PyYAML.
+2. Review `git diff -- file_access_rules.xml`. Generation replaces this file only after validation and `plutil -lint`.
+3. Run `./santa.py --install` to regenerate, verify the managed preference and install with sudo as `root:wheel`, mode `0644`. The destination directory `/etc/santa` must exist.
+4. Check `santactl status` after Santa refreshes. Check that Santa has Full Disk Access if the daemon is unreachable.
+
+Device Management handles `santa.mobileconfig` separately. Its Santa payload must point
+`FileAccessPolicyPlist` at `/etc/santa/file_access_rules.xml`. The tool leaves the profile intact.
+Use `--config other.yaml` to stage a different complete policy at the same local path.
+
+## File rules
+
+- Each rule requires `mode`, `paths` and `allow`. Start with `mode: audit` to log violations. Use `enforce` to block them. By default other processes lose both read and write access. Set `allow_read_access: true` to allow everyone to read.
+- A plain path matches the specified file or glob. Use `- prefix: /absolute/path/` for a directory tree. Use `~/` for your own home or `/Users/*/` for all users. Santa periodically expands globs, so newly created files can take time to match.
+- Each allow entry is an executable path or a mapping like `{signing_id: "platform:com.apple.ssh"}`. Run `santactl fileinfo --key 'Signing ID' /path/to/App.app` to find a signed app's identity. Reinstall after Homebrew upgrades because the generator resolves symlinks such as nvim to versioned paths.
+- The supplied policy excludes Spotlight from Chrome cookies. SSH protection includes public keys matching `id_*` and can block tools like ssh-add, ssh-keygen and Git's SSH implementations. Allowed editors and their plugins can access keys. Parent directory enforcement can also block moves of containing folders.
+
+See [Santa file access behavior](https://northpole.dev/features/faa/) and [policy examples](https://northpole.dev/cookbook/faa/).
+
+## Execution rules
+
+```sh
+./santa.py --dry-run --approve "/Applications/Google Chrome.app" /usr/bin/ssh
+./santa.py --approve "/Applications/Google Chrome.app" /usr/bin/ssh
+./santa.py --dry-run --compiler "$(xcrun --find ld)"
+```
+
+These commands operate separately from file access. Preview prints proposed additions before checking existing rules.
+Approval skips existing matches and uses a team-scoped signing ID for signed third-party apps.
+Other targets use Santa's path-based hash lookup. Compiler mode explicitly sets a compiler rule,
+which can trust generated binaries when transitive rules are enabled. Remove `--dry-run` only for trusted tools.
+
+Run tests with `uv run --with pyyaml python -B -m unittest`. Privileged operations are mocked.
+
+## Original notes and XML fragments
+
 https://northpole.dev/cookbook/faa/
 
 

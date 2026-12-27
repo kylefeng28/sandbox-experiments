@@ -1,0 +1,190 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["PyYAML>=6.0.2,<7"]
+# ///
+"""Generate Santa file policy or manage individual local execution rules."""
+import argparse
+import os
+from pathlib import Path
+import plistlib
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent
+STAGED = ROOT / "file_access_rules.xml"
+DEST = Path("/etc/santa/file_access_rules.xml")
+PREFS = "/Library/Managed Preferences/com.northpolesec.santa.plist"
+SANTACTL = "/usr/local/bin/santactl"
+
+
+class PolicyLoader(yaml.SafeLoader):
+    """Prevent a repeated YAML key from silently dropping a rule."""
+
+    def construct_mapping(self, node, deep=False):
+        result = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, str) or key in result:
+                raise ValueError(f"line {key_node.start_mark.line + 1}: invalid or duplicate key {key!r}")
+            result[key] = self.construct_object(value_node, deep=deep)
+        return result
+
+
+def fields(obj, required, optional=()):
+    if not isinstance(obj, dict) or not required <= obj.keys() <= required.union(optional):
+        raise ValueError(f"expected keys {sorted(required)}, optional {sorted(optional)}, got {obj!r}")
+
+
+def entries(value):
+    if not isinstance(value, list) or not value:
+        raise ValueError("paths and allow must be nonempty lists")
+    return value
+
+
+def absolute(value):
+    if not isinstance(value, str) or not value.startswith(("/", "~/")):
+        raise ValueError(f"expected an absolute or ~/ path, got {value!r}")
+    return os.path.expanduser(value)
+
+
+def process(entry):
+    if isinstance(entry, str):
+        path = absolute(entry)
+        if any(c in path for c in "*?["):
+            raise ValueError(f"process paths cannot contain globs: {path}")
+        return {"BinaryPath": os.path.realpath(path)}
+    fields(entry, {"signing_id"})
+    match = re.fullmatch(r"(platform|[A-Z0-9]{10}):([^:*\s]+\*?)", str(entry["signing_id"]))
+    if not match:
+        raise ValueError("use TEAMID:SigningID or platform:SigningID")
+    team, signing = match.groups()
+    scope = {"PlatformBinary": True} if team == "platform" else {"TeamID": team}
+    return {"SigningID": signing, **scope}
+
+
+def watch_item(rule, seen):
+    fields(rule, {"mode", "paths", "allow"}, {"allow_read_access", "parent_directory_protection"})
+    read = rule.get("allow_read_access", False)
+    if rule["mode"] not in ("audit", "enforce") or not isinstance(read, bool):
+        raise ValueError("use mode audit or enforce and a boolean allow_read_access")
+    options = {"AllowReadAccess": read, "AuditOnly": rule["mode"] == "audit",
+               "RuleType": "PathsWithAllowedProcesses"}
+    if "parent_directory_protection" in rule:
+        parent = rule["parent_directory_protection"]
+        if parent not in ("audit", "enforce"):
+            raise ValueError("parent_directory_protection must be audit or enforce")
+        options["ParentDirectoryProtection"] = parent
+
+    paths = []
+    for entry in entries(rule["paths"]):
+        prefix = isinstance(entry, dict)
+        if prefix:
+            fields(entry, {"prefix"})
+            entry = entry["prefix"]
+        path = absolute(entry)
+        if path in seen or "**" in path or any(p in (".", "..") for p in path.split("/")):
+            raise ValueError(f"duplicate or unsupported path: {path}")
+        seen.add(path)
+        paths.append({"Path": path, "IsPrefix": prefix})
+    return {"Paths": paths, "Options": options,
+            "Processes": [process(p) for p in entries(rule["allow"])]}
+
+
+def policy(source):
+    data = yaml.load(source, Loader=PolicyLoader)
+    fields(data, {"version", "rules"})
+    if not isinstance(data["version"], str) or not data["version"].strip():
+        raise ValueError("version must be a nonempty string")
+    if not isinstance(data["rules"], dict) or not data["rules"]:
+        raise ValueError("rules must be a nonempty mapping")
+    items = {}
+    seen = set()
+    for name, rule in data["rules"].items():
+        if not re.fullmatch(r"[A-Za-z0-9._:-]{1,64}", name):
+            raise ValueError(f"invalid rule name: {name!r}")
+        try:
+            items[name] = watch_item(rule, seen)
+        except ValueError as exc:
+            raise ValueError(f"{name}: {exc}") from exc
+    return {"Version": data["version"], "WatchItems": items}
+
+
+def stage(config):
+    result = policy(config.read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        candidate = Path(folder) / STAGED.name
+        candidate.write_bytes(plistlib.dumps(result, sort_keys=False))
+        subprocess.run(["/usr/bin/plutil", "-lint", "-s", candidate], check=True)
+        candidate.replace(STAGED)
+    print(f"Lint passed. Staged {len(result['WatchItems'])} rules in {STAGED}")
+
+
+def install():
+    path = subprocess.check_output(
+        ["/usr/bin/defaults", "read", PREFS, "FileAccessPolicyPlist"], text=True
+    ).strip()
+    if path != str(DEST):
+        raise ValueError(f"managed FileAccessPolicyPlist is {path!r}, expected {DEST}")
+    subprocess.run(["sudo", "/usr/bin/install", "-m", "644", "-o", "root", "-g", "wheel",
+                    STAGED, DEST], check=True)
+    print(f"Installed {DEST}")
+
+
+def approve(paths, compiler, dry_run):
+    targets = []
+    for path in dict.fromkeys(p.expanduser().resolve(strict=True) for p in paths):
+        if not (path.is_file() or (path.is_dir() and path.suffix == ".app")):
+            raise ValueError(f"expected binary or .app bundle: {path}")
+        target = ["--path", str(path)]
+        if path.is_dir() and not compiler:
+            signing = subprocess.check_output(
+                [SANTACTL, "fileinfo", "--key", "Signing ID", str(path)], text=True
+            ).strip()
+            if re.fullmatch(r"[A-Z0-9]{10}:[^:\s]+", signing):
+                target = ["--signingid", "--identifier", signing]
+        targets.append(target)
+
+    command = ["sudo", SANTACTL, "rule"]
+    for target in targets:
+        add = command + ["--compiler" if compiler else "--allow", *target]
+        if dry_run:
+            print(shlex.join(add))
+            continue
+        if not compiler:
+            status = subprocess.check_output(command + ["--check", *target], text=True).strip()
+            if status != "No matching rule exists":
+                print(f"Skipped {target[-1]}: {status}")
+                continue
+        subprocess.run(add, check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=ROOT / "file_access_rules.yaml")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--install", action="store_true", help="install after generation and lint")
+    actions.add_argument("--approve", nargs="+", type=Path, metavar="PATH", help="allow binaries or apps")
+    actions.add_argument("--compiler", nargs="+", type=Path, metavar="PATH", help="mark trusted compilers")
+    parser.add_argument("--dry-run", action="store_true", help="preview execution rule commands")
+    args = parser.parse_args()
+    if args.approve or args.compiler:
+        approve(args.approve or args.compiler, bool(args.compiler), args.dry_run)
+    elif args.dry_run:
+        parser.error("--dry-run requires --approve or --compiler. Run without flags to stage only.")
+    else:
+        stage(args.config)
+        if args.install:
+            install()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, yaml.YAMLError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"error: {error}")
