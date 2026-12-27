@@ -1,0 +1,33 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+prefix=${1:-"$HOME/.local/lib/wxguard"}
+[[ "$prefix" = /* && "$prefix" != *"'"* && "$prefix" != *$'\n'* ]] || exit 2
+if (( EUID == 0 )); then
+    [[ ${1-} == /opt/wxguard ]] || { echo "Use sudo ./install.sh /opt/wxguard" >&2; exit 2; }
+    PATH=/usr/bin:/bin
+fi
+umask 022
+/usr/bin/python3 -IS -c 'import sys; assert sys.version_info >= (3, 9)'
+mkdir -p "$(dirname "$prefix")"
+mkdir "$prefix"
+mkdir "$prefix"/{bin,real,policy,policy/minisign_keys}
+touch "$prefix"/policy/{allowed_hashes,allowed_domains}.txt
+install -m 644 guard.py "$prefix/"
+launcher() {
+    printf "#!/bin/sh\nexec /usr/bin/python3 -IS '%s/guard.py' '%s' \"\$@\"\n" "$prefix" "$1" > "$2"
+    chmod 755 "$2"
+}
+for name in curl wget bash sh zsh fish python python3 lua node perl minisign gpgv; do
+    tool=$(type -P "$name") || continue
+    [[ "$tool" = /* && "$tool" != "$prefix/"* ]] || exit 2
+    ln -s "$tool" "$prefix/real/$name"
+    case "$name" in
+        minisign|gpgv) continue ;;
+    esac
+    launcher "$name" "$prefix/bin/$name"
+done
+launcher source "$prefix/check-source"
+printf "_wx_check='%s/check-source'\n" "$prefix" > "$prefix/hooks.sh"
+cat hooks.sh >> "$prefix/hooks.sh"
+printf 'Installed in %s. Inspect real/ before enabling.\n' "$prefix"
