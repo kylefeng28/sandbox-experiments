@@ -123,3 +123,26 @@ for bin in "${BINARIES[@]}"; do
     fi
   fi
 done
+
+sudo santactl rule --compiler --path /usr/bin/ld
+sudo santactl rule --compiler --path /usr/bin/codesign
+sudo santactl rule --compiler --path ~/.cargo/bin/cargo
+sudo santactl rule --compiler --path ~/.cargo/bin/rustc
+sudo santactl rule --compiler --path (realpath ~/.cargo/bin/cargo)
+sudo santactl rule --compiler --path /opt/homebrew/bin/cargo
+sudo santactl rule --compiler --path /opt/homebrew/bin/rustc
+sudo santactl rule --compiler --path (realpath /opt/homebrew/bin/cargo)
+
+santactl fileinfo --key Rule "$(rustup which rustc)"
+
+# Resolve the active rustup toolchain paths for rustc and cargo
+sudo santactl rule --compiler --path "$(rustup which rustc)"
+sudo santactl rule --compiler --path "$(rustup which cargo)"
+
+# Cover the system linker and ad-hoc signer (critical on Apple Silicon)
+sudo santactl rule --compiler --path /usr/bin/ld
+sudo santactl rule --compiler --path /usr/bin/codesign
+
+# Check the actual ld / codesign binaries being invoked: /usr/bin/ld and /usr/bin/codesign are macOS xcrun shims that dispatch to the real binaries inside Xcode or Command Line Tools. Depending on your Santa version, marking the shim isn't always enough. Add compiler rules to the resolved paths directly:b
+sudo santactl rule --compiler --path "$(xcrun --find ld)"
+sudo santactl rule --compiler --path "$(xcrun --find codesign)"

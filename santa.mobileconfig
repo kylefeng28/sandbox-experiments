@@ -33,29 +33,15 @@
       <string>com.northpolesec.santa</string>
       <key>PayloadVersion</key>
       <integer>1</integer>
-			<key>StaticRules</key>
-			<array>
-				<dict>
-					<!-- Always allow files signed by North Pole Security Inc -->
-					<key>identifier</key>
-					<string>ZMCG7MLDV9</string>
-					<key>policy</key>
-					<string>ALLOWLIST</string>
-					<key>rule_type</key>
-					<string>TEAMID</string>
-				</dict>
-				<dict>
-					<!-- Always BLOCK the BundleExample.app binary in Santa's testdata files, for testing -->
-					<key>identifier</key>
-					<string>b7c1e3fd640c5f211c89b02c2c6122f78ce322aa5c56eb0bb54bc422a8f8b670</string>
-					<key>policy</key>
-					<string>BLOCKLIST</string>
-					<key>rule_type</key>
-					<string>BINARY</string>
-				</dict>
-			</array>
+
+			<key>EnableTransitiveRules</key>
+      <true/>
+
+      <!--
 			<key>SyncBaseURL</key>
 			<string>https://sync-server-hostname/api/santa/</string>
+      -->
+
 			<key>PayloadDisplayName</key>
 			<string>Santa Configuration</string>
 			<key>PayloadIdentifier</key>
