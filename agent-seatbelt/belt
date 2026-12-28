@@ -1,0 +1,172 @@
+#!/usr/bin/env -S python3 -I
+"""Generate a macOS Seatbelt profile or run a command under it."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tomllib
+
+DEFAULTS = {
+    "paths": {"read": [], "write": [], "deny": []},
+    "run": {"agent": "generic", "env": [], "build": True},
+}
+
+
+def settings(files):
+    config = {section: fields.copy() for section, fields in DEFAULTS.items()}
+    for file in files:
+        with open(file, "rb") as stream:
+            tables = tomllib.load(stream)
+        for section, fields in tables.items():
+            if section not in config or not isinstance(fields, dict):
+                raise ValueError(f"{file}: unknown table {section}")
+            for key, value in fields.items():
+                previous = config[section].get(key)
+                if type(value) is not type(previous):
+                    raise ValueError(f"{file}: unknown key or wrong type for {section}.{key}")
+                if isinstance(value, list):
+                    if not all(isinstance(v, str) and v for v in value):
+                        raise ValueError(f"{file}: expected nonempty strings for {section}.{key}")
+                    value = previous + value
+                config[section][key] = value
+    return config
+
+
+AGENTS = {
+    "generic": [],
+    "codex": ["codex", "--sandbox", "danger-full-access", "--ask-for-approval", "on-request"],
+    "claude": ["claude", "--settings", '{"sandbox":{"enabled":false}}'],
+}
+
+SYSTEM = """
+/bin /sbin /usr /System /opt/homebrew /Library/Developer /Library/Apple
+/Library/Preferences /Applications/Xcode.app /private/etc /private/var/db/timezone
+/private/var/db/DarwinDirectory /dev/random /dev/urandom /dev/fd /dev/zero
+~/.local/bin ~/.local/share/mise/installs ~/.cargo/bin ~/.rustup/toolchains
+~/.rustup/settings.toml ~/.bun/bin ~/.codex/packages ~/.local/share/claude/versions
+""".split()
+
+BASE = r"""(version 1)
+(deny default)
+(allow process-fork sysctl-read ipc-posix-sem pseudo-tty)
+(allow signal process-info* (target same-sandbox))
+(allow file-read* (literal "/") (literal "/etc") (literal "/tmp") (literal "/var"))
+(allow file-read* file-write-data file-ioctl (literal "/dev/null") (literal "/dev/tty")
+  (literal "/dev/ptmx") (subpath "/dev/fd"))
+(allow file-read* file-write* (require-all (regex #"^/dev/ttys[0-9]+$")
+  (extension "com.apple.sandbox.pty")))
+(allow file-ioctl (regex #"^/dev/ttys[0-9]+$"))
+(allow mach-lookup
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership")
+  (global-name "com.apple.bsd.dirhelper")
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.trustd.agent")
+  (global-name "com.apple.networkd")
+  (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+  (global-name "com.apple.SystemConfiguration.configd"))
+(allow network-outbound (remote ip "*:*"))
+"""
+
+
+def quote(path):
+    if any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in str(path)):
+        raise ValueError("control character in path")
+    return json.dumps(str(path), ensure_ascii=False)
+
+
+def rule(action, operations, paths):
+    if not paths:
+        return ""
+    filters = "\n  ".join(f"(subpath {quote(p)})" for p in dict.fromkeys(paths))
+    return f"({action} {operations}\n  {filters})\n"
+
+
+def absolute(value, root):
+    path = root / Path(value).expanduser()
+    if ".." in path.parts or path == Path("/"):
+        raise ValueError(f"unsafe path: {path}")
+    # Never turn a symlink planted in a writable tree into a host grant.
+    return path
+
+
+def profile(config, root, state):
+    paths = config["paths"]
+    read = [absolute(v, root) for v in SYSTEM + paths["read"]]
+    write = [root, state] + [absolute(v, root) for v in paths["write"]]
+    deny = [absolute(v, root) for v in paths["deny"]]
+    access = "file-read* file-map-executable process-exec"
+    policy = BASE
+    for parent in sorted({p for path in read + write for p in path.parents}):
+        policy += f"(allow file-read-metadata (literal {quote(parent)}))\n"
+    policy += rule("allow", access, read + write)
+    policy += rule("allow", "file-write*", write)
+    policy += rule("deny", "file-write*", read)
+    policy += rule("deny", access + " file-write*", deny)
+    return policy
+
+
+def environment(run, state):
+    names = "HOME PATH USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TERM TERM_PROGRAM COLORTERM NO_COLOR"
+    env = {k: os.environ[k] for k in names.split() + run["env"] if k in os.environ}
+    dirs = {"TMPDIR": "tmp", "XDG_CACHE_HOME": "cache", "XDG_CONFIG_HOME": "config",
+            "XDG_DATA_HOME": "data", "XDG_STATE_HOME": "state"}
+    if run["agent"] == "codex":
+        dirs["CODEX_HOME"] = "codex"
+    if run["agent"] == "claude":
+        dirs["CLAUDE_CONFIG_DIR"] = "claude"
+    if run["build"]:
+        dirs.update(CARGO_HOME="cargo", UV_CACHE_DIR="uv", PIP_CACHE_DIR="pip",
+                    PYTHONUSERBASE="python", npm_config_cache="npm", BUN_INSTALL_CACHE_DIR="bun")
+    for name, suffix in dirs.items():
+        env[name] = str(state / suffix)
+    return env
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-c", "--config", action="append", default=[])
+    parser.add_argument("-w", "--workspace", type=Path, default=Path.cwd())
+    parser.add_argument("-a", "--agent", choices=AGENTS)
+    parser.add_argument("action", choices=["profile", "run"])
+    parser.add_argument("args", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    config = settings(args.config)
+    run = config["run"]
+    agent = run["agent"] = args.agent or run["agent"]
+    if agent not in AGENTS:
+        parser.error("unknown agent")
+    root = args.workspace.resolve(strict=True)
+    home = Path.home()
+    storage = home / ".agent-seatbelt"
+    if (not root.is_dir() or home.is_relative_to(root) or root == home / "Projects"
+            or root.is_relative_to(storage) or root == Path("/private/tmp")):
+        parser.error("choose a specific project directory")
+    key = hashlib.sha256(os.fsencode(root)).hexdigest()[:16]
+    state = storage / f"{agent}-{key}"
+    policy = profile(config, root, state)
+    if args.action == "profile":
+        if args.args:
+            parser.error("profile takes no command")
+        print(policy, end="")
+        return
+    command = AGENTS[agent] + args.args
+    if not command:
+        parser.error("run requires a command or --agent")
+    env = environment(run, state)
+    for directory in (storage, state, state / "tmp"):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if directory.is_symlink() or directory.stat().st_uid != os.getuid():
+            raise ValueError(f"unsafe state directory: {directory}")
+    os.chdir(root)
+    binary = "/usr/bin/sandbox-exec"
+    os.execve(binary, [binary, "-p", policy, *command], env)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError) as error:
+        sys.exit(f"belt: {error}")
