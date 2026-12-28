@@ -1,0 +1,5 @@
+[santa]
+# Audit the effects on SSH, Git, backup and credential tools before enforcing.
+audit = true
+ssh = true
+protect = ["~/.aws", "~/.gnupg", "~/.netrc"]

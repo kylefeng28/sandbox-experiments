@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import secrets
 import subprocess
 import sys
@@ -16,6 +17,7 @@ DEFAULTS = {
     "ipc": {"private": True, "multiplexers": False, "connect": []},
     "network": {"mode": "outbound", "port": 8080},
     "exec": {"no_tmp": False},
+    "santa": {"audit": True, "ssh": True, "protect": [], "read": []},
 }
 
 
@@ -169,15 +171,55 @@ def environment(config, state, tmp):
     return env
 
 
+def santa(options):
+    """Generate a standalone FileAccessPolicyPlist without scanning the home directory."""
+    def paths(items):
+        result = {}
+        for value in items:
+            path = Path(value).expanduser()
+            if not path.is_absolute() or path == Path("/") or ".." in path.parts:
+                raise ValueError(f"invalid Santa path: {value}")
+            result[str(path)] = True
+        return result
+
+    private = paths(options["protect"])
+    public = paths(options["read"])
+    if options["ssh"]:
+        ssh = Path.home() / ".ssh"
+        private[str(ssh)] = True
+        public[str(ssh / "config")] = False
+        public[str(ssh / "*.pub")] = False
+    if private.keys() & public.keys():
+        raise ValueError("conflicting Santa paths")
+    if not private and not public:
+        raise ValueError("empty Santa policy")
+    rules = {}
+    for name, entries, readable in [("Private", private, False), ("ReadOnly", public, True)]:
+        if entries:
+            rules[name] = {
+                "Paths": [{"Path": p, "IsPrefix": prefix} for p, prefix in entries.items()],
+                "Processes": [],
+                "Options": {"RuleType": "PathsWithAllowedProcesses",
+                            "AuditOnly": options["audit"], "AllowReadAccess": readable,
+                            "ParentDirectoryProtection": "enforce"},
+            }
+    return plistlib.dumps({"Version": "1", "WatchItems": rules})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-c", "--config", action="append", default=[])
     parser.add_argument("-w", "--workspace", type=Path, default=Path.cwd())
     parser.add_argument("-a", "--agent", choices=AGENTS)
-    parser.add_argument("action", choices=["profile", "run"])
+    parser.add_argument("action", choices=["profile", "run", "santa"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     config = settings(args.config)
+    if args.action == "santa":
+        if args.args:
+            parser.error("santa takes no command")
+        sys.stdout.buffer.write(santa(config["santa"]))
+        return
     run = config["run"]
     agent = run["agent"] = args.agent or run["agent"]
     if agent not in AGENTS:

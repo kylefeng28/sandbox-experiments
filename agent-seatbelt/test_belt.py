@@ -1,6 +1,7 @@
 import ctypes
 import os
 from pathlib import Path
+import plistlib
 import runpy
 import subprocess
 import sys
@@ -74,6 +75,29 @@ class Tests(unittest.TestCase):
         self.assertEqual(env["TMUX_TMPDIR"], str(tmp))
         self.assertEqual(env["HERDR_SOCKET_PATH"], str(tmp / "herdr.sock"))
         self.assertEqual(env["HTTPS_PROXY"], "http://127.0.0.1:8080")
+
+    def test_santa(self):
+        examples = CLI.parent / "examples"
+        def rules(*args):
+            return plistlib.loads(self.cli("-c", examples / "santa.toml", *args, "santa").encode())["WatchItems"]
+
+        self.assertTrue(rules()["Private"]["Options"]["AuditOnly"])
+        items = rules("-c", examples / "enforce.toml")
+        for rule in items.values():
+            self.assertFalse(rule["Options"]["AuditOnly"])
+            self.assertEqual(rule["Processes"], [])
+        self.assertFalse(items["Private"]["Options"]["AllowReadAccess"])
+        for name in [".ssh", ".aws", ".netrc", ".gnupg"]:
+            self.assertIn({"Path": str(self.home / name), "IsPrefix": True}, items["Private"]["Paths"])
+        self.assertTrue(items["ReadOnly"]["Options"]["AllowReadAccess"])
+        self.assertEqual(items["ReadOnly"]["Paths"], [
+            {"Path": str(self.home / ".ssh" / name), "IsPrefix": False}
+            for name in ["config", "*.pub"]])
+
+    def test_santa_conflict(self):
+        file = self.home / "policy"
+        file.write_text('santa.read = ["~/.ssh"]')
+        self.cli("-c", file, "santa", ok=False)
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS compiler")
     def test_compile(self):
