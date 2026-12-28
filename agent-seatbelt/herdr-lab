@@ -67,7 +67,8 @@ else:
     sys.exit(\"Unexpected fixture access\")" "$4"
     codex --version
 ' probe "$HC_SOCKET" "$CODEX_HOME" "$PWD" "$1"
-hc run --bg --name "$2" -- "$(command -v codex)" --no-daemon --sandbox danger-full-access --ask-for-approval on-request
+hc run --bg --name "$2" --label herdr.space=herdr-lab --label "herdr.tab=$2" -- \
+    "$(command -v codex)" --no-daemon --sandbox danger-full-access --ask-for-approval on-request
 printf 'Attach with HC_SOCKET=%q hc attach %q\n' "$HC_SOCKET" "$2"
 sleep 2
 hc ls --table

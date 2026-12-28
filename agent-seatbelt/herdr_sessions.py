@@ -77,6 +77,30 @@ def machine_via(path):
                        'test -S "$HC_SOCKET" && exec /bin/sh -c "$1"', "herdr-lab"])
 
 
+def ensure_gui_labels(name, path):
+    """Repair only the lab terminal. hc ls omits labels, so read them with get."""
+    env = client_env(path)
+    terminal = "codex-" + name[-1]
+    listing = json.loads(subprocess.check_output(["hc", "ls", "--json"], env=env, timeout=5))
+    for item in listing["terminals"]:
+        address = item["address"]
+        if item.get("name") != terminal or "/" in address or item["state"] != "live":
+            continue
+        record = json.loads(subprocess.check_output(
+            ["hc", "get", address, "--json"], env=env, timeout=5,
+        ))
+        if record["state"] != "live" or record.get("name") != terminal:
+            continue
+        labels = record["labels"]
+        defaults = {"herdr.space": "herdr-lab", "herdr.tab": terminal}
+        missing = [f"{key}={value}" for key, value in defaults.items() if not labels.get(key)]
+        if missing:
+            subprocess.run(["hc", "label", address, *missing], env=env, check=True,
+                           stdout=subprocess.DEVNULL, timeout=5)
+            print(f"Added GUI labels to {name}/{address}: {', '.join(missing)}")
+        return
+
+
 def register_machine(name, pid, path):
     env = host_env()
     target = "sandbox-" + name.lower()
@@ -87,6 +111,7 @@ def register_machine(name, pid, path):
     core_id = server_info(pid, path)["core"]["id"]
     for machine in machines:
         if machine.get("id") == core_id:
+            ensure_gui_labels(name, path)
             print(f"{name} is registered as {machine['name']} ({machine['state']})")
             return
     if any(m["name"] == target for m in machines):
@@ -103,6 +128,7 @@ def register_machine(name, pid, path):
             pass  # Some hc versions return plain text.
         raise ValueError(detail or f"hc machine add exited with {error.returncode}") from error
     print(f"Added {target} to Herdr")
+    ensure_gui_labels(name, path)
 
 
 def main():

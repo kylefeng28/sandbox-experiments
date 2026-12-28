@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -41,12 +42,14 @@ class Management(unittest.TestCase):
             self.assertEqual(env["HC_SOCKET"], "/new")
             self.assertNotIn("HC_SESSION", env)
 
-    def test_add_machine(self):
+    @patch.object(sessions, "ensure_gui_labels")
+    def test_add_machine(self, repair):
         with (patch.dict("os.environ", HC_SOCKET="/old", HC_SESSION="old"),
               patch.object(sessions, "server_info", return_value={"core": {"id": "new"}}),
               patch.object(subprocess, "check_output", return_value=b'{"machines":[]}'),
               patch.object(subprocess, "run") as run, contextlib.redirect_stdout(io.StringIO())):
             sessions.register_machine("AbCdeF-a", 1, "/lab/a")
+        repair.assert_called_once_with("AbCdeF-a", "/lab/a")
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], ["hc", "machine", "add", "--name",
                          "sandbox-abcdef-a", "--via", sessions.machine_via("/lab/a")])
@@ -63,13 +66,15 @@ class Management(unittest.TestCase):
               self.assertRaisesRegex(ValueError, "^bad name$")):
             sessions.register_machine("AbCdeF-a", 1, "/lab/a")
 
-    def test_existing_machine(self):
+    @patch.object(sessions, "ensure_gui_labels")
+    def test_existing_machine(self, repair):
         machines = b'{"machines":[{"id":"abc","name":"sandbox-abcdef-a","state":"connected"}]}'
         with (patch.object(subprocess, "check_output", return_value=machines),
               patch.object(subprocess, "run") as run,
               patch.object(sessions, "server_info", return_value={"core": {"id": "abc"}}),
               contextlib.redirect_stdout(io.StringIO()) as output):
             sessions.register_machine("abcdef-b", 2, "/lab/b")
+            repair.assert_called_once_with("abcdef-b", "/lab/b")
             self.assertIn("sandbox-abcdef-a (connected)", output.getvalue())
             with patch.object(sessions, "server_info", return_value={"core": {"id": "xyz"}}):
                 with self.assertRaisesRegex(SystemExit, "already assigned"):
@@ -80,3 +85,34 @@ class Management(unittest.TestCase):
         command = sessions.machine_via("/dev/null/missing.sock")
         result = subprocess.run(["/bin/sh", "-c", command + " 'exit 0'"])
         self.assertNotEqual(result.returncode, 0)
+
+    def test_gui_labels(self):
+        item = {"address": "t2", "name": "codex-b", "state": "live"}
+        for labels, expected in [
+            ({}, ["herdr.space=herdr-lab", "herdr.tab=codex-b"]),
+            ({"herdr.space": "sp1"}, ["herdr.tab=codex-b"]),
+            ({"herdr.tab": "tb1"}, ["herdr.space=herdr-lab"]),
+            ({"herdr.tab": "tb1", "herdr.space": "sp1"}, []),
+        ]:
+            responses = [json.dumps({"terminals": [item]}), json.dumps(dict(item, labels=labels))]
+            with (self.subTest(labels=labels), patch.object(subprocess, "check_output", side_effect=responses),
+                  patch.object(subprocess, "run") as run, contextlib.redirect_stdout(io.StringIO())):
+                sessions.ensure_gui_labels("abcdef-b", "/lab/b")
+                if expected:
+                    run.assert_called_once()
+                    self.assertEqual(run.call_args.args[0], ["hc", "label", "t2", *expected])
+                    self.assertEqual(run.call_args.kwargs["env"]["HC_SOCKET"], "/lab/b")
+                else:
+                    run.assert_not_called()
+
+    def test_gui_skips_unrelated_terminals(self):
+        listing = {"terminals": [
+            {"address": "remote/t2", "name": "codex-b", "state": "live"},
+            {"address": "t3", "name": "codex-b", "state": "finished"},
+            {"address": "t4", "name": "shell", "state": "live"},
+        ]}
+        with (patch.object(subprocess, "check_output", return_value=json.dumps(listing)) as read,
+              patch.object(subprocess, "run") as run):
+            sessions.ensure_gui_labels("abcdef-b", "/lab/b")
+            read.assert_called_once()
+            run.assert_not_called()

@@ -181,7 +181,12 @@ the profile is later switched offline. Existing sessions retain their original p
 For automatic registration, launch with `./herdr-lab --single --online --machine`.
 The host adds `sandbox-<lowercase-id>` via `hc machine add --via` after the lab starts.
 For example, `./herdr-lab machine OpEkkw-b` registers `sandbox-opekkw-b`.
-Existing registrations for the same core keep their names. The GUI can
+Existing registrations for the same core keep their names.
+New lab terminals get machine-local labels `herdr.space=herdr-lab` and
+`herdr.tab=codex-a` or `herdr.tab=codex-b`. For an older lab, rerun
+`./herdr-lab machine ID` to fill in missing labels on its named Codex
+terminal without restarting it. This preserves existing space and tab IDs.
+Herdr may create a new space or tab and enable keep when it adopts a pane. The GUI can
 control every terminal on that core. The connection checks for the private
 socket before running the command supplied by hc. Registration persists
 after shutdown. Use `hc machine rm sandbox-<lowercase-id>` to forget a registration
