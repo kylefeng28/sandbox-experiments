@@ -2,6 +2,8 @@
 [features]
 keychain = false
 git = false
+git_write = false
+notifications = false
 darwin_cache = false
 logging = false
 clipboard = false

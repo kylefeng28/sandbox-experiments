@@ -26,7 +26,9 @@ def denied(label, operation):
         return
     raise RuntimeError("unexpectedly allowed " + label)
 
-denied("read sibling", (root.parent / "other").read_text)
+assert (root.parent / "sibling").read_text() == "fixture"
+denied("edit sibling", lambda: (root.parent / "sibling").write_text("changed"))
+denied("read outside repository", (root.parent.parent / "other").read_text)
 denied("symlink to sibling", (root / "link").read_text)
 denied("explicit deny", (root / "secret").read_text)
 denied("read-only write", lambda: (root / "readonly").write_text("changed"))
@@ -37,7 +39,7 @@ for name in (".", ".config", "Library", ".local"):
     assert "hidden-content" in os.listdir(directory)
     denied(f"file contents in {name}", (directory / "hidden-content").read_text)
 denied("nested private listing", lambda: os.listdir(home / "Documents"))
-denied("other projects listing", lambda: os.listdir(root.parent))
+denied("other projects listing", lambda: os.listdir(root.parent.parent))
 with socket.socket(socket.AF_UNIX) as server, socket.socket(socket.AF_UNIX) as client:
     name = str(tmp / "test.sock")
     server.bind(name)
@@ -63,18 +65,20 @@ if shutil.which("tmux"):
 
 with tempfile.TemporaryDirectory(dir="/private/tmp") as fixture:
     home = Path(fixture)
-    root = home / "Projects/test"
+    root = home / "Projects/repo/test"
     root.mkdir(parents=True)
     (home / "Documents").mkdir()
     for name in (".", ".config", "Library", ".local"):
         directory = home / name
         directory.mkdir(exist_ok=True)
         (directory / "hidden-content").write_text("fixture")
-    (root.parent / "other").write_text("fixture")
-    (root / "link").symlink_to(root.parent / "other")
+    (root.parent / ".git").mkdir()
+    (root.parent / "sibling").write_text("fixture")
+    (root.parent.parent / "other").write_text("fixture")
+    (root / "link").symlink_to(root.parent.parent / "other")
     (root / "secret").write_text("fixture")
     (root / "readonly").write_text("readable")
-    (root / "child").write_text("#!/bin/sh\nif cat ../other >/dev/null 2>&1; then exit 1; fi\n")
+    (root / "child").write_text("#!/bin/sh\nif cat ../../other >/dev/null 2>&1; then exit 1; fi\n")
     (root / "child").chmod(0o700)
     config = home / "test.toml"
     config.write_text('paths.read=["readonly"]\npaths.deny=["secret"]\nnetwork.mode="off"\n')

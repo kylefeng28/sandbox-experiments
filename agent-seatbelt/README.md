@@ -19,7 +19,7 @@ The current directory is the default workspace. Keep the launcher, Python instal
 
 ## Everyday and restricted runs
 
-Use `./belt -a codex run` or `./belt -a claude run` for everyday work. All five integrations below are **on by default for every command and its children**. Turn individual features off in TOML, or run with all five disabled and no personal grants.
+Use `./belt -a codex run` or `./belt -a claude run` for everyday work. All six integrations below are **on by default for every command and its children**. Turn individual features off in TOML, or run with all six disabled and no personal grants.
 
 ```sh
 ./belt --no-user-config -c examples/restricted.toml -a codex run
@@ -28,10 +28,15 @@ Use `./belt -a codex run` or `./belt -a claude run` for everyday work. All five 
 | Feature | What it shares with the host |
 | --- | --- |
 | `keychain` | SecurityServer, securityd, CoreAuthentication, Keychain status metadata and the system check socket, plus security notifications. Apps can request credentials. [macOS may prompt](https://support.apple.com/en-gb/guide/mac-help/kychn002/26/mac/26). No raw user Keychain directory grant. |
-| `git` | Read/write access to the nearest enclosing `.git`, even several levels up. This includes history, config, index and hooks. Sibling working files remain outside the workspace. An external Git directory referenced by a worktree file needs an explicit `paths.write` grant. |
+| `git` | Read access to the entire nearest enclosing working tree, including sibling files and untracked secrets. Its `.git` stays writable, including the index, config and hooks. Discovery stops before your home directory. An external Git directory referenced by a worktree file needs an explicit `paths.write` grant. |
 | `darwin_cache` | Read/write access to your shared Darwin cache and temp trees, discovered with `getconf DARWIN_USER_CACHE_DIR` and `getconf DARWIN_USER_TEMP_DIR`. This supports `xcrun_db-*` and exposes other apps’ temporary files to reads and changes. `TMPDIR` stays private. |
-| `logging` | Mach lookups for logd, system logger, analyticsd and its message tracer, plus the syslog socket. Logging and Keychain both use the system notification service. |
+| `logging` | Mach lookups for logd, system logger, analyticsd and its message tracer, plus the syslog socket. |
+| `notifications` | Lookup of `com.apple.system.notification_center` and read access to `apple.shm.notification_center`. Independent of logging and Keychain. |
 | `clipboard` | Read and replace the system pasteboard through the pasteboard service and local client. Clipboard contents can include secrets. |
+
+When you launch from a subdirectory, `features.git_write = true` also grants `file-write-data` across the enclosing repository. This allows edits to existing files. For creation, deletion and atomic replacements throughout the repo, select the repository root with `-w`. Explicit read-only and deny rules still take precedence.
+
+Every profile allows lookup of `com.apple.FSEvents` for file watchers such as Node’s `fs.watch`. File access rules still apply.
 
 The [restricted example](examples/restricted.toml) also turns off home listing and denies the workspace’s own `.git`. Network access is independent. Add `-c examples/offline.toml` before the action to block direct IP and temp execution too. Disabling a service leaves credentials already stored in agent state or supplied through environment variables available.
 
@@ -87,6 +92,8 @@ copy_auth = false        # same as --copy-codex-auth when true
 [features]
 keychain = true
 git = true
+git_write = false       # edit existing files across the enclosing repo
+notifications = true
 darwin_cache = true
 logging = true
 clipboard = true

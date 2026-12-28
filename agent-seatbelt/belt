@@ -18,6 +18,8 @@ DEFAULTS = {
     "features": {
         "keychain": True,
         "git": True,
+        "git_write": False,
+        "notifications": True,
         "darwin_cache": True,
         "logging": True,
         "clipboard": True,
@@ -107,6 +109,7 @@ BASE = r"""(version 1)
   (extension "com.apple.sandbox.pty")))
 (allow file-ioctl (regex #"^/dev/ttys[0-9]+$"))
 (allow mach-lookup
+  (global-name "com.apple.FSEvents")
   (global-name "com.apple.system.opendirectoryd.libinfo")
   (global-name "com.apple.system.opendirectoryd.membership")
   (global-name "com.apple.bsd.dirhelper")
@@ -156,8 +159,11 @@ def mac_services(features):
         policy += LOGGING
     if features["clipboard"]:
         policy += CLIPBOARD
-    if features["logging"] or features["keychain"]:
+    if features["notifications"]:
         policy += '(allow mach-lookup (global-name "com.apple.system.notification_center"))\n'
+        policy += (
+            '(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))\n'
+        )
     return policy
 
 
@@ -171,7 +177,11 @@ def darwin_dir(kind):
 
 
 def nearest_git(root):
+    home = Path.home()
     for folder in (root, *root.parents):
+        # A dotfiles repository must never expand a project grant to all of HOME.
+        if home.is_relative_to(folder):
+            break
         marker = folder / ".git"
         if marker.is_symlink():
             break
@@ -246,6 +256,11 @@ def profile(config, root, state, tmp):
         git = nearest_git(root)
         if git and git.parent != root:
             data.append(git)
+            policy += rule(
+                "allow", "file-read-data file-read-metadata file-test-existence", [git.parent]
+            )
+            if features["git_write"]:
+                policy += rule("allow", "file-write-data", [git.parent])
     else:
         deny.append(root / ".git")
     # A terminal inherited from the caller lacks the extension for a new sandbox PTY.

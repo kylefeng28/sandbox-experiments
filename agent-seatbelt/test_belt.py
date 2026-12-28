@@ -105,12 +105,43 @@ class Tests(unittest.TestCase):
         policy = self.cli("-w", nested, "profile")
         self.assertIn(f'(subpath "{repo}")', policy)
         self.assertNotIn(f'(subpath "{outer}")', policy)
-        self.assertNotIn(f'(subpath "{repo.parent}")', policy)
+        grant = f'(subpath "{repo.parent}")'
+        self.assertIn(
+            f"(allow file-read-data file-read-metadata file-test-existence\n  {grant})", policy
+        )
+        self.assertEqual(policy.count(grant), 1)
+        override = self.home / "git.toml"
+        override.write_text("features.git_write=true")
+        writable = self.cli("-w", nested, "-c", override, "profile")
+        self.assertIn(f"(allow file-write-data\n  {grant})", writable)
         policy = self.cli("-c", CLI.parent / "examples/restricted.toml", "profile")
         self.assertNotIn(f'(subpath "{repo}")', policy)
+        self.assertNotIn(grant, policy)
         self.assertIn('/.git"', policy.split("(deny file-read*")[-1])
         (self.root / ".git").symlink_to(outer)
         self.assertIsNone(belt["nearest_git"](nested))
+
+    def test_home_git_does_not_expand_workspace(self):
+        (self.home / ".git").mkdir()
+        self.assertIsNone(belt["nearest_git"](self.root))
+
+    def test_notifications_and_file_events(self):
+        override = self.home / "notifications.toml"
+        override.write_text("features.notifications=false")
+        disabled = self.cli("-c", override, "profile")
+        override.write_text("features.logging=false\nfeatures.keychain=false")
+        enabled = self.cli("-c", override, "profile")
+        for name in ["com.apple.system.notification_center", "apple.shm.notification_center"]:
+            self.assertIn(name, enabled)
+            self.assertNotIn(name, disabled)
+        self.assertIn(
+            '(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))',
+            enabled,
+        )
+        restricted = self.cli("-c", CLI.parent / "examples/restricted.toml", "profile")
+        self.assertNotIn("notification_center", restricted)
+        for policy in (enabled, disabled, restricted):
+            self.assertIn('(global-name "com.apple.FSEvents")', policy)
 
     def test_user_config(self):
         user = self.home / ".agent-seatbelt/config.toml"
