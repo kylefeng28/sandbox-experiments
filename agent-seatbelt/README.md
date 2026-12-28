@@ -17,7 +17,7 @@ Run one process tree in macOS Seatbelt, generate a Santa file access policy for 
 
 The current directory is the default workspace. Keep the launcher, Python installation, PATH and trusted TOML files outside agent-writable directories. No project configuration is loaded automatically. The runner uses exec, so exit codes and the terminal pass through. A launch failure never retries without Seatbelt.
 
-**Agent presets** select the outer sandbox for the entire process tree. Codex gets `--sandbox danger-full-access --ask-for-approval on-request`. This leaves approval requests available. It does **not** prompt for every command. Claude gets `--settings '{"sandbox":{"enabled":false}}'` with its permission settings left alone. Organization policy can override these options. Generic commands receive no flags. See [Codex permissions](https://developers.openai.com/codex/cli/reference/) and [Claude settings](https://code.claude.com/docs/en/settings).
+**Agent presets** select the outer sandbox for the entire process tree. Codex runs without its shared daemon using `--no-daemon --sandbox danger-full-access --ask-for-approval on-request`. This leaves approval requests available. It does **not** prompt for every command. Claude gets `--settings '{"sandbox":{"enabled":false}}'` with its permission settings left alone. Organization policy can override these options. Generic commands receive no flags. See [Codex permissions](https://developers.openai.com/codex/cli/reference/) and [Claude settings](https://code.claude.com/docs/en/settings).
 
 ## Policy model
 
@@ -25,11 +25,21 @@ The current directory is the default workspace. Keep the launcher, Python instal
 | --- | --- |
 | Project | Read, write and execute, including hidden files, Git metadata and build outputs |
 | Toolchains | Read and execute system paths, Homebrew, Xcode, mise installs, local bins and selected agent packages. See `SYSTEM` in [belt](belt) |
-| Personal files | Denied by default, including other projects, Downloads, Documents, SSH, AWS, home Library and most dotfiles. Ancestor directory metadata is visible |
+| Personal files | Denied by default, including other projects, Downloads, Documents, SSH, AWS, home Library and most dotfiles. Home metadata and selected directory names are visible by default |
 | State | Writable `~/.agent-seatbelt/<agent>-<hash>` keyed by canonical workspace and optional scope |
 | Temp and IPC | A fresh mode 0700 `/private/tmp/belt-…` per launch. Preview uses a different random name. Left for OS cleanup so detached processes can keep working |
 
-State includes XDG directories, `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for presets and build caches for Cargo, uv, pip, npm and Bun. Rustup toolchains are read-only. Install missing toolchains outside the sandbox. Agent sign-in and cache warmup may be needed per project. The runner retains HOME, PATH, user, shell, locale and terminal variables. Add only required credentials to `run.env`. Every child can see them.
+Before launch, belt creates the state directories, including XDG directories, `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for presets and build caches for Cargo, uv, pip, npm and Bun. Rustup toolchains are read-only. Install missing toolchains outside the sandbox. Claude uses `CLAUDE_CODE_TMPDIR` under this launch’s private temp root so its `claude-<uid>` directory stays isolated. Agent sign-in and cache warmup may be needed per project. The runner retains HOME, PATH, user, shell, locale and terminal variables. Add only required credentials to `run.env`. Every child can see them.
+
+## Reuse a Codex login
+
+```sh
+./belt -w ~/Projects/my-app -a codex --copy-codex-auth run
+```
+
+This opt-in copies `~/.codex/auth.json` once into the selected workspace’s **persistent** Codex home with mode 0600. It leaves an existing copy alone so token refreshes survive. There is no sync back. A file-based login is required. Skip this flag for Keychain-only logins.
+
+**Every command in that sandbox can read the copied credentials.** Use only trusted projects and configs. Omitting the flag later keeps the existing login. Use a separate `run.scope` for a fresh home. The original auth file receives no read grant.
 
 ## TOML reference
 
@@ -42,7 +52,12 @@ scope = ""              # use a distinct name per generic app for separate state
 env = []                # e.g. ["ANTHROPIC_API_KEY"]
 build = true            # redirect build caches
 
+[codex]
+copy_auth = false        # same as --copy-codex-auth when true
+
 [paths]
+list_home = true         # home metadata and four exact directory listings
+list = []                # extra directory names to enumerate, e.g. ["~/SDK"]
 read = []               # read and execute, e.g. ["~/SDK", ".git/hooks"]
 write = []              # read, write and execute, e.g. ["~/build-cache"]
 deny = []               # e.g. [".env", "secrets"]
@@ -67,6 +82,18 @@ read = []               # additional read-only prefixes
 ```
 
 Seatbelt paths are literal files or directory trees. Use workspace-relative paths, `~/` or canonical absolute paths. Use `/private/tmp` for `/tmp`. No globs, shell expansion or `..`. Only the workspace is resolved automatically. Specify real targets for symlinks. Read-only rules override writes and denies override both. Explicit paths and the workspace grant access even inside otherwise private directories.
+
+Metadata permits stat and existence checks for known paths under HOME. Directory enumeration also requires a data read on the directory. By default belt grants that on exactly `~`, `~/.config`, `~/Library` and `~/.local`. This reveals entry names, including hidden names. It grants no child file reads or recursive listing. Set `paths.list_home = false` to remove both defaults. Use `paths.list` for individual additional directories. These grants are independent of the workspace and toolchain rules.
+
+## Diagnose a launch denial
+
+In a regular macOS Terminal, try `./belt -a codex run -- --version` to check executable access, then `./belt -a codex run` to exercise interactive startup. The runner allows the inherited terminal device and keeps other terminal devices restricted.
+
+If the error persists, run this immediately after the failure outside the sandbox. Check the operation and path before adding grants. Some startup probes are optional. Redact private paths before sharing logs.
+
+```sh
+/usr/bin/log show --last 2m --style compact --predicate 'eventMessage CONTAINS[c] "Sandbox:" AND eventMessage CONTAINS[c] "deny" AND eventMessage CONTAINS[c] "codex"'
+```
 
 ## IPC and network
 

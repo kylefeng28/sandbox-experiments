@@ -31,6 +31,13 @@ denied("symlink to sibling", (root / "link").read_text)
 denied("explicit deny", (root / "secret").read_text)
 denied("read-only write", lambda: (root / "readonly").write_text("changed"))
 denied("write sibling", lambda: (root.parent / "new").touch())
+home = Path.home()
+for name in (".", ".config", "Library", ".local"):
+    directory = home / name
+    assert "hidden-content" in os.listdir(directory)
+    denied(f"file contents in {name}", (directory / "hidden-content").read_text)
+denied("nested private listing", lambda: os.listdir(home / "Documents"))
+denied("other projects listing", lambda: os.listdir(root.parent))
 with socket.socket(socket.AF_UNIX) as server, socket.socket(socket.AF_UNIX) as client:
     name = str(tmp / "test.sock")
     server.bind(name)
@@ -58,6 +65,11 @@ with tempfile.TemporaryDirectory(dir="/private/tmp") as fixture:
     home = Path(fixture)
     root = home / "Projects/test"
     root.mkdir(parents=True)
+    (home / "Documents").mkdir()
+    for name in (".", ".config", "Library", ".local"):
+        directory = home / name
+        directory.mkdir(exist_ok=True)
+        (directory / "hidden-content").write_text("fixture")
     (root.parent / "other").write_text("fixture")
     (root / "link").symlink_to(root.parent / "other")
     (root / "secret").write_text("fixture")
