@@ -57,13 +57,32 @@ class Tests(unittest.TestCase):
                 self.assertIn(flag, argv)
                 self.assertEqual(argv[-1], "a b")
                 self.assertNotIn("SECRET", env)
-                self.assertTrue(Path(env["TMPDIR"]).is_dir())
+                tmp = Path(env["TMPDIR"])
+                self.assertTrue(tmp.is_dir())
+                tmp.rmdir()
+
+    def test_ipc(self):
+        config = belt["settings"]([CLI.parent / "examples/mux.toml", CLI.parent / "examples/proxy.toml"])
+        tmp = self.home / "tmp"
+        config["ipc"]["connect"] = ["/private/tmp/bridge.sock"]
+        policy = belt["profile"](config, self.root, self.home / "state", tmp)
+        env = belt["environment"](config, self.home / "state", tmp)
+        self.assertIn('(remote tcp "localhost:8080")', policy)
+        self.assertNotIn("(remote ip", policy)
+        self.assertIn('(remote unix-socket (literal "/private/tmp/bridge.sock"))', policy)
+        self.assertNotIn('(subpath "/private/tmp")', policy)
+        self.assertEqual(env["TMUX_TMPDIR"], str(tmp))
+        self.assertEqual(env["HERDR_SOCKET_PATH"], str(tmp / "herdr.sock"))
+        self.assertEqual(env["HTTPS_PROXY"], "http://127.0.0.1:8080")
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS compiler")
     def test_compile(self):
         lib = ctypes.CDLL("/usr/lib/libsandbox.dylib")
         lib.sandbox_compile_string.restype = ctypes.c_void_p
         error = ctypes.c_char_p()
-        compiled = lib.sandbox_compile_string(self.cli("profile").encode(), None, ctypes.byref(error))
-        self.assertTrue(compiled, error.value)
-        lib.sandbox_free_profile(ctypes.c_void_p(compiled))
+        for file in [None, *(CLI.parent / "examples").glob("*.toml")]:
+            args = ["-c", file] if file else []
+            policy = self.cli(*args, "profile")
+            compiled = lib.sandbox_compile_string(policy.encode(), None, ctypes.byref(error))
+            self.assertTrue(compiled, error.value)
+            lib.sandbox_free_profile(ctypes.c_void_p(compiled))

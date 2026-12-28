@@ -5,12 +5,17 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import secrets
+import subprocess
 import sys
 import tomllib
 
 DEFAULTS = {
     "paths": {"read": [], "write": [], "deny": []},
     "run": {"agent": "generic", "env": [], "build": True},
+    "ipc": {"private": True, "multiplexers": False, "connect": []},
+    "network": {"mode": "outbound", "port": 8080},
+    "exec": {"no_tmp": False},
 }
 
 
@@ -67,7 +72,6 @@ BASE = r"""(version 1)
   (global-name "com.apple.networkd")
   (global-name "com.apple.SystemConfiguration.DNSConfiguration")
   (global-name "com.apple.SystemConfiguration.configd"))
-(allow network-outbound (remote ip "*:*"))
 """
 
 
@@ -92,26 +96,57 @@ def absolute(value, root):
     return path
 
 
-def profile(config, root, state):
+def network(config, tmp):
+    ipc = config["ipc"]
+    net = config["network"]
+    policy = ""
+    if net["mode"] == "outbound":
+        policy += '(allow network-outbound (remote ip "*:*"))\n'
+    elif net["mode"] == "proxy":
+        if not 1 <= net["port"] <= 65535:
+            raise ValueError("invalid proxy port")
+        policy += f'(allow network-outbound (remote tcp "localhost:{net["port"]}"))\n'
+    elif net["mode"] != "off":
+        raise ValueError("network.mode must be outbound, proxy or off")
+    if ipc["private"]:
+        policy += f"(allow network-bind (local unix-socket (subpath {quote(tmp)})))\n"
+        policy += f"(allow network-outbound (remote unix-socket (subpath {quote(tmp)})))\n"
+    elif ipc["multiplexers"]:
+        raise ValueError("multiplexers require private IPC")
+    for value in ipc["connect"]:
+        path = Path(value).expanduser()
+        if not path.is_absolute() or ".." in path.parts:
+            raise ValueError("connect requires absolute socket paths")
+        policy += f"(allow file-read* (literal {quote(path)}))\n"
+        policy += f"(allow network-outbound (remote unix-socket (literal {quote(path)})))\n"
+    return policy
+
+
+def profile(config, root, state, tmp):
     paths = config["paths"]
     read = [absolute(v, root) for v in SYSTEM + paths["read"]]
-    write = [root, state] + [absolute(v, root) for v in paths["write"]]
+    write = [root, state, tmp] + [absolute(v, root) for v in paths["write"]]
     deny = [absolute(v, root) for v in paths["deny"]]
     access = "file-read* file-map-executable process-exec"
-    policy = BASE
+    policy = BASE + network(config, tmp)
     for parent in sorted({p for path in read + write for p in path.parents}):
         policy += f"(allow file-read-metadata (literal {quote(parent)}))\n"
     policy += rule("allow", access, read + write)
     policy += rule("allow", "file-write*", write)
     policy += rule("deny", "file-write*", read)
     policy += rule("deny", access + " file-write*", deny)
+    if config["exec"]["no_tmp"]:
+        darwin = subprocess.check_output(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], text=True)
+        policy += rule("deny", "process-exec file-map-executable",
+                       [tmp, Path("/private/tmp"), Path("/private/var/tmp"), Path(darwin.strip()).resolve()])
     return policy
 
 
-def environment(run, state):
+def environment(config, state, tmp):
+    run = config["run"]
     names = "HOME PATH USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TERM TERM_PROGRAM COLORTERM NO_COLOR"
     env = {k: os.environ[k] for k in names.split() + run["env"] if k in os.environ}
-    dirs = {"TMPDIR": "tmp", "XDG_CACHE_HOME": "cache", "XDG_CONFIG_HOME": "config",
+    dirs = {"XDG_CACHE_HOME": "cache", "XDG_CONFIG_HOME": "config",
             "XDG_DATA_HOME": "data", "XDG_STATE_HOME": "state"}
     if run["agent"] == "codex":
         dirs["CODEX_HOME"] = "codex"
@@ -122,6 +157,15 @@ def environment(run, state):
                     PYTHONUSERBASE="python", npm_config_cache="npm", BUN_INSTALL_CACHE_DIR="bun")
     for name, suffix in dirs.items():
         env[name] = str(state / suffix)
+    env["TMPDIR"] = str(tmp) + "/"
+    for name in ("TMUX", "TMUX_PANE", "TMUX_TMPDIR", "HERDR_SOCKET_PATH", "HERDR_CLIENT_SOCKET_PATH"):
+        env.pop(name, None)
+    if config["ipc"]["multiplexers"]:
+        env.update(TMUX_TMPDIR=str(tmp), HERDR_SOCKET_PATH=str(tmp / "herdr.sock"),
+                   HERDR_CONFIG_PATH=str(state / "herdr.toml"))
+    if config["network"]["mode"] == "proxy":
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+            env[key] = f'http://127.0.0.1:{config["network"]["port"]}'
     return env
 
 
@@ -146,20 +190,24 @@ def main():
         parser.error("choose a specific project directory")
     key = hashlib.sha256(os.fsencode(root)).hexdigest()[:16]
     state = storage / f"{agent}-{key}"
-    policy = profile(config, root, state)
+    # Short, fresh paths keep AF_UNIX within macOS's sun_path limit and
+    # prevent a new job from reusing an older, more permissive server.
+    tmp = Path("/private/tmp") / ("belt-" + secrets.token_hex(10))
+    policy = profile(config, root, state, tmp)
     if args.action == "profile":
         if args.args:
             parser.error("profile takes no command")
         print(policy, end="")
         return
     command = AGENTS[agent] + args.args
-    if not command:
+    if not command or command[0].startswith("-"):
         parser.error("run requires a command or --agent")
-    env = environment(run, state)
-    for directory in (storage, state, state / "tmp"):
+    env = environment(config, state, tmp)
+    for directory in (storage, state):
         directory.mkdir(mode=0o700, exist_ok=True)
         if directory.is_symlink() or directory.stat().st_uid != os.getuid():
             raise ValueError(f"unsafe state directory: {directory}")
+    tmp.mkdir(mode=0o700)
     os.chdir(root)
     binary = "/usr/bin/sandbox-exec"
     os.execve(binary, [binary, "-p", policy, *command], env)

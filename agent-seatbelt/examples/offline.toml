@@ -1,0 +1,5 @@
+[network]
+mode = "off"
+
+[exec]
+no_tmp = true
