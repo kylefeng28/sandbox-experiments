@@ -31,7 +31,7 @@ Use `./belt -a codex run` or `./belt -a claude run` for everyday work. All six i
 | `git` | Read access to the entire nearest enclosing working tree, including sibling files and untracked secrets. Its `.git` stays writable, including the index, config and hooks. Discovery stops before your home directory. An external Git directory referenced by a worktree file needs an explicit `paths.write` grant. |
 | `darwin_cache` | Read/write access to your shared Darwin cache and temp trees, discovered with `getconf DARWIN_USER_CACHE_DIR` and `getconf DARWIN_USER_TEMP_DIR`. This supports `xcrun_db-*` and exposes other apps’ temporary files to reads and changes. `TMPDIR` stays private. |
 | `logging` | Mach lookups for logd, system logger, analyticsd and its message tracer, plus the syslog socket. |
-| `notifications` | Lookup of `com.apple.system.notification_center` and read access to `apple.shm.notification_center`. Independent of logging and Keychain. |
+| `notifications` | Lookup of `com.apple.system.notification_center` and `com.apple.hiservices-xpcservice`, plus read access to `apple.shm.notification_center`. Independent of logging and Keychain. |
 | `clipboard` | Read and replace the system pasteboard through the pasteboard service and local client. Clipboard contents can include secrets. |
 
 When you launch from a subdirectory, `features.git_write = true` also grants `file-write-data` across the enclosing repository. This allows edits to existing files. For creation, deletion and atomic replacements throughout the repo, select the repository root with `-w`. Explicit read-only and deny rules still take precedence.

@@ -161,6 +161,7 @@ def mac_services(features):
         policy += CLIPBOARD
     if features["notifications"]:
         policy += '(allow mach-lookup (global-name "com.apple.system.notification_center"))\n'
+        policy += '(allow mach-lookup (xpc-service-name "com.apple.hiservices-xpcservice"))\n'
         policy += (
             '(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))\n'
         )

@@ -140,6 +140,11 @@ class Tests(unittest.TestCase):
         )
         restricted = self.cli("-c", CLI.parent / "examples/restricted.toml", "profile")
         self.assertNotIn("notification_center", restricted)
+        lookup = '(allow mach-lookup (xpc-service-name "com.apple.hiservices-xpcservice"))'
+        self.assertIn(lookup, enabled)
+        self.assertIn(lookup, self.cli("profile"))
+        for policy in (disabled, restricted):
+            self.assertNotIn("com.apple.hiservices-xpcservice", policy)
         for policy in (enabled, disabled, restricted):
             self.assertIn('(global-name "com.apple.FSEvents")', policy)
 
