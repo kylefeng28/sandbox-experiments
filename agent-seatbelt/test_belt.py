@@ -219,6 +219,27 @@ class Tests(unittest.TestCase):
         self.assertEqual(dest.read_bytes(), b"refreshed")
         self.assertEqual(source.read_bytes(), b"fixture")
 
+    def test_herdr_codex_files(self):
+        source = self.home / ".codex"
+        source.mkdir()
+        for name in ("auth.json", "config.toml"):
+            (source / name).write_text(name)
+        for auth in (True, False):
+            for settings in (True, False):
+                config = belt["settings"]([CLI.parent / "examples/herdr.toml"])
+                config["codex"].update(copy_auth=auth, copy_config=settings)
+                state = self.home / "store" / f"lab-{auth}-{settings}"
+                belt["prepare_state"](config, state)
+                env = belt["environment"](config, state, self.home / "tmp")
+                dest = Path(env["CODEX_HOME"])
+                self.assertEqual(dest, state / "codex")
+                for name, enabled in [("auth.json", auth), ("config.toml", settings)]:
+                    file = dest / name
+                    self.assertEqual(file.exists(), enabled)
+                    if enabled:
+                        self.assertEqual(file.read_text(), name)
+                        self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+
     def test_unsafe_state(self):
         config = belt["settings"]([])
         config["run"]["agent"] = "codex"
@@ -230,8 +251,8 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsafe state"):
             belt["prepare_state"](config, state)
         (self.root / "auth.json").symlink_to(self.home / "elsewhere")
-        with self.assertRaisesRegex(ValueError, "auth symlink"):
-            belt["seed_auth"](self.root)
+        with self.assertRaisesRegex(ValueError, r"auth\.json symlink"):
+            belt["seed_codex_file"](self.root, "auth.json")
 
     def test_home_listing(self):
         policy = self.cli("profile")
@@ -260,6 +281,28 @@ class Tests(unittest.TestCase):
                     )
                 self.assertNotIn('(subpath "/private/var/run")', policy)
 
+    def test_herdr_lab(self):
+        examples = CLI.parent / "examples"
+        service = "com.apple.coreservices.launchservicesd"
+        self.assertNotIn(service, self.cli("--no-user-config", "profile"))
+        profile = examples / "herdr.toml"
+        config = belt["settings"]([profile])
+        defaults = belt["settings"]([])
+        self.assertEqual(config["features"], defaults["features"] | {"launchservices": True})
+        self.assertTrue(config["paths"]["list_home"])
+        self.assertTrue(config["ipc"]["multiplexers"])
+        policy = self.cli("--no-user-config", "-c", profile, "profile")
+        self.assertIn("com.apple.securityd.xpc", policy)
+        self.assertIn("com.apple.pasteboard.1", policy)
+        self.assertIn('(remote ip', self.cli("--no-user-config", "-c", profile,
+                                            "-c", examples / "online.toml", "profile"))
+        self.assertIn(service, policy)
+        self.assertNotIn("com.apple.windowserver.active", policy)
+        self.assertEqual("(remote ip" in policy, config["network"]["mode"] == "outbound")
+        offline = self.cli("--no-user-config", "-c", profile, "-c", examples / "offline.toml", "profile")
+        self.assertNotIn("(remote ip", offline)
+        self.assertIn("Herdr Core.app", policy)
+
     def test_ipc(self):
         config = belt["settings"](
             [CLI.parent / "examples/mux.toml", CLI.parent / "examples/proxy.toml"]
@@ -272,6 +315,7 @@ class Tests(unittest.TestCase):
         self.assertNotIn("(remote ip", policy)
         self.assertIn('(remote unix-socket (literal "/private/tmp/bridge.sock"))', policy)
         self.assertNotIn('(subpath "/private/tmp")', policy)
+        self.assertEqual(env["HC_SOCKET"], str(tmp / "hc.sock"))
         self.assertEqual(env["TMUX_TMPDIR"], str(tmp))
         self.assertEqual(env["HERDR_SOCKET_PATH"], str(tmp / "herdr.sock"))
         self.assertEqual(env["HTTPS_PROXY"], "http://127.0.0.1:8080")

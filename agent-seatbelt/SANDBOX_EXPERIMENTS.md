@@ -298,3 +298,82 @@ tool versions, expected vs observed access, exact failing operation, cleanup
 and any change from this baseline. Prioritize a clean restricted-profile run,
 offline package tests with empty caches, and disposable read-only fixtures
 for existing-file edits and atomic replacement.
+
+## 2026-12-27 · Herdr Core launch from default Codex sandbox
+
+**Blocked before server startup.** hc 0.1.23 and codex-cli 0.180.0 were
+installed. The calling session had a Darwin temporary directory and no
+CODEX_HOME. Creating belt state initially returned EPERM. With approved
+launcher execution, macOS returned `sandbox-exec: sandbox_apply: Operation
+not permitted` for both the restricted launch and a minimal profile running
+`/usr/bin/true`. No Herdr servers, sockets, GUI instances or Codex children
+started. Empty workspace and state directories and synthetic test files
+were left in place. No login was copied. All 19 unit tests passed.
+
+Run `./herdr-lab` from a regular macOS Terminal in this trusted checkout.
+Each iteration uses `--no-user-config -c examples/restricted.toml -c
+examples/herdr.toml` with a separate disposable workspace, private HC_SOCKET,
+XDG state and empty CODEX_HOME. The CLI and its installed app bundle get
+read/execute access. IP networking is off. Expect a socket under each
+launch's private TMPDIR and a PTY denial reading a synthetic sibling fixture
+before launching Codex. Inspect both screens for startup or sign-in prompts.
+This tests interactive startup only. Leave approvals to the human.
+
+Use the printed attach commands. Ctrl+backslash detaches. After exiting each
+Codex normally, check that the corresponding socket still exists and use
+`HC_SOCKET=/exact/printed/path hc server stop` for that lab only. Never omit
+the socket override. GUI routing is unverified. Do not let a host GUI start
+a replacement server for an absent lab socket.
+
+### 2026-12-27 · Relaunch with broader filesystem permissions
+
+Both the default and approved shell returned exit 71 from sandbox-exec
+(sandbox_apply EPERM). A self-check using sandbox_check(getpid(), NULL, 0)
+returned 1 in each context. Neither reached hc. Two additional disposable
+lab directories and belt state were left in place. The launcher now checks
+for an existing sandbox before creating directories. The actual Seatbelt
+launch still determines whether the lab can proceed.
+
+### 2026-12-27 · Two running Herdr Core servers and Codex terminals
+
+With an unsandboxed parent, hc 0.1.23 and Codex 0.180.0, the restricted
+offline lab above reached both Codex sign-in screens. Moving CODEX_HOME
+from TMPDIR to "$XDG_STATE_HOME/codex" removed the helper alias warning.
+The first holder aborted in _RegisterApplication during NSApplication
+initialization. An isolated AppKit probe failed with WindowServer lookup
+alone and passed with com.apple.coreservices.launchservicesd lookup alone.
+The Herdr example now opts into that lookup for the whole process tree.
+
+Shared /private/tmp/hc-launchd-* creation remained denied. Direct startup
+worked. Two different core IDs and socket paths each listed only their
+own live Codex. Both PTYs reported PermissionError on the outside fixture.
+sandbox_check returned 1 for both cores, both holders and both Codex PIDs.
+Stopped the failed empty core after checking its PID and live count.
+Left both successful labs running and retained local state. GUI routing,
+authenticated turns and persistence after parent exit remain untested.
+
+### 2026-12-27 · Standalone Herdr profile
+
+Removed the restricted layer from herdr-lab. examples/herdr.toml now inherits
+the standard belt integrations and home listings. Networking still requires
+--online. A disposable run with no copied credentials reported hc 0.1.23
+and codex-cli 0.180.0. Git init initially failed reading ~/.gitconfig, a
+symlink into private dotfiles. Setting GIT_CONFIG_GLOBAL to the lab's
+XDG_CONFIG_HOME/git/config allowed git init and status. Home enumeration
+succeeded and a synthetic sibling read was denied. No new cores started.
+
+### 2026-12-27 · Session management and host machine registration
+
+The current Herdr profile inherits outbound networking from belt. The earlier
+offline runs blocked Codex account routing. An unauthenticated HTTPS probe
+returned HTTP 200 with outbound access. Authenticated turns remain unverified.
+Belt now creates CODEX_HOME under the lab's persistent state directory.
+Opt-in config and login copies were tested with synthetic files.
+
+Use `./herdr-lab list` to find a running core and `./herdr-lab machine ID`
+to register it with the host. The launcher also accepts `--machine`.
+Herdr Core 0.1.23 rejected uppercase machine names with exit 6. Lowercasing
+the machine name while preserving the lab ID fixed registration. The host
+reported a connected machine with two terminals. A second registration
+recognized the existing core. GUI rendering was not inspected. Both disposable
+test cores were stopped. The requested machine was left connected.

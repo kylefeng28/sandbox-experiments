@@ -23,10 +23,11 @@ DEFAULTS = {
         "darwin_cache": True,
         "logging": True,
         "clipboard": True,
+        "launchservices": False,
     },
     "paths": {"read": [], "write": [], "deny": [], "list": [], "list_home": True},
-    "codex": {"copy_auth": False},
-    "run": {"agent": "generic", "env": [], "build": True, "scope": ""},
+    "codex": {"copy_auth": False, "copy_config": False},
+    "run": {"agent": "generic", "codex_home": False, "env": [], "build": True, "scope": ""},
     "ipc": {"private": True, "multiplexers": False, "connect": []},
     "network": {"mode": "outbound", "port": 8080},
     "exec": {"no_tmp": False},
@@ -172,6 +173,8 @@ def mac_services(features):
         policy += f'(allow file-read* (literal "{messages}/se_SecurityMessages"))\n'
     if features["logging"]:
         policy += LOGGING
+    if features["launchservices"]:
+        policy += '(allow mach-lookup (global-name "com.apple.coreservices.launchservicesd"))\n'
     if features["clipboard"]:
         policy += CLIPBOARD
     if features["notifications"]:
@@ -310,7 +313,7 @@ def state_dirs(run):
         "XDG_DATA_HOME": "data",
         "XDG_STATE_HOME": "state",
     }
-    if run["agent"] == "codex":
+    if run["agent"] == "codex" or run["codex_home"]:
         dirs["CODEX_HOME"] = "codex"
     if run["agent"] == "claude":
         dirs["CLAUDE_CONFIG_DIR"] = "claude"
@@ -339,6 +342,8 @@ def environment(config, state, tmp):
         "TMUX",
         "TMUX_PANE",
         "TMUX_TMPDIR",
+        "HC_SOCKET",
+        "HC_SESSION",
         "HERDR_SOCKET_PATH",
         "HERDR_CLIENT_SOCKET_PATH",
     ):
@@ -346,6 +351,7 @@ def environment(config, state, tmp):
     if config["ipc"]["multiplexers"]:
         env.update(
             TMUX_TMPDIR=str(tmp),
+            HC_SOCKET=str(tmp / "hc.sock"),
             HERDR_SOCKET_PATH=str(tmp / "herdr.sock"),
             HERDR_CONFIG_PATH=str(state / "herdr.toml"),
         )
@@ -364,18 +370,21 @@ def prepare_state(config, state):
             raise ValueError(f"unsafe state directory: {directory}")
         if directory == state.parent and info.st_mode & 0o077:
             raise ValueError(f"state storage must be private (chmod 700): {directory}")
-    if run["agent"] == "codex" and config["codex"]["copy_auth"]:
-        seed_auth(state / "codex")
+    if "CODEX_HOME" in state_dirs(run):
+        if config["codex"]["copy_config"]:
+            seed_codex_file(state / "codex", "config.toml")
+        if config["codex"]["copy_auth"]:
+            seed_codex_file(state / "codex", "auth.json")
 
 
-def seed_auth(directory):
+def seed_codex_file(directory, filename):
     # State is agent-writable. Never follow a planted link or overwrite refreshed tokens.
-    destination = directory / "auth.json"
+    destination = directory / filename
     if destination.is_symlink():
-        raise ValueError(f"refusing auth symlink: {destination}")
+        raise ValueError(f"refusing {filename} symlink: {destination}")
     if destination.is_file():
         return
-    source = Path.home() / ".codex/auth.json"
+    source = Path.home() / ".codex" / filename
     with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise ValueError(f"expected a regular file: {source}")
@@ -383,7 +392,7 @@ def seed_auth(directory):
     parent = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-        with os.fdopen(os.open("auth.json", flags, 0o600, dir_fd=parent), "wb") as out:
+        with os.fdopen(os.open(filename, flags, 0o600, dir_fd=parent), "wb") as out:
             out.write(data)
     finally:
         os.close(parent)
@@ -457,6 +466,9 @@ def main():
     parser.add_argument(
         "--copy-codex-auth", action="store_true", help="seed missing Codex auth.json from ~/.codex"
     )
+    parser.add_argument(
+        "--copy-codex-config", action="store_true", help="seed missing config.toml from ~/.codex"
+    )
     parser.add_argument("action", choices=["profile", "run", "santa", "mobileconfig"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -485,10 +497,11 @@ def main():
     agent = run["agent"] = args.agent or run["agent"]
     if agent not in AGENTS:
         parser.error("unknown agent")
-    if args.copy_codex_auth:
-        if agent != "codex":
-            parser.error("--copy-codex-auth requires the codex agent")
-        config["codex"]["copy_auth"] = True
+    if args.copy_codex_auth or args.copy_codex_config:
+        if "CODEX_HOME" not in state_dirs(run):
+            parser.error("copying Codex files requires the codex agent or run.codex_home")
+        config["codex"]["copy_auth"] |= args.copy_codex_auth
+        config["codex"]["copy_config"] |= args.copy_codex_config
     root = args.workspace.resolve(strict=True)
     protected = [storage, home / ".ssh", home / ".aws", home / ".gnupg"]
     broad = [

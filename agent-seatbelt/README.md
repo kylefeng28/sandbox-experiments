@@ -85,9 +85,11 @@ agent = "generic"       # generic, codex, claude
 scope = ""              # use a distinct name per generic app for separate state
 env = []                # e.g. ["ANTHROPIC_API_KEY"]
 build = true            # redirect build caches
+codex_home = false      # provide CODEX_HOME for a command such as Herdr
 
 [codex]
 copy_auth = false        # same as --copy-codex-auth when true
+copy_config = false      # same as --copy-codex-config when true
 
 [features]
 keychain = true
@@ -97,6 +99,7 @@ notifications = true
 darwin_cache = true
 logging = true
 clipboard = true
+launchservices = false  # allow AppKit registration for Herdr Core
 
 [paths]
 list_home = true         # home metadata and four exact directory listings
@@ -137,6 +140,64 @@ If the error persists, run this immediately after the failure outside the sandbo
 ```sh
 /usr/bin/log show --last 2m --style compact --predicate 'eventMessage CONTAINS[c] "Sandbox:" AND eventMessage CONTAINS[c] "deny" AND eventMessage CONTAINS[c] "codex"'
 ```
+
+## Herdr Core lab
+
+Run `./herdr-lab` from a trusted macOS Terminal. It creates two isolated
+workspaces with separate Herdr Core servers, private `HC_SOCKET` paths and
+empty `CODEX_HOME` directories under `~/.agent-seatbelt/generic-<hash>/codex`.
+The standalone [Herdr profile](examples/herdr.toml) inherits Keychain, Git,
+Darwin cache, logging, notifications, clipboard and home directory listings
+from belt. It also enables LaunchServices and private multiplexer sockets.
+Add future Herdr grants there. The launcher skips personal belt configuration
+and uses a lab-local `$XDG_CONFIG_HOME/git/config` for global Git settings.
+Host Git identity, aliases and credential helpers are not imported.
+
+Each server runs a terminal denial check before starting Codex. Use the
+printed attach commands to inspect the sign-in screens. Ctrl+backslash
+detaches. The default lab copies no credentials and does not launch the GUI.
+
+Use `./herdr-lab --copy-codex-auth --copy-codex-config` to seed both new
+homes. Each flag works independently. The first copies `~/.codex/auth.json`
+and the second copies `~/.codex/config.toml` verbatim. Neither follows a
+source file symlink or overwrites an existing copy. Missing requested files
+stop startup. Each lab stores its copies under `~/.agent-seatbelt` after
+exit. Every process in that lab can read them. Review config for secrets,
+hooks and external tools before copying it. Referenced files are not copied.
+For a single networked Codex session, run
+`./herdr-lab --single --online --copy-codex-auth`. Add
+`--copy-codex-config` if needed. The Herdr profile currently inherits outbound IP access
+including localhost. The online option explicitly selects this mode even if
+the profile is later switched offline. Existing sessions retain their original policy.
+
+| Command | Effect |
+| --- | --- |
+| `./herdr-lab list` | Show running sandboxed cores, newest first, including older lab launches. LIVE counts running terminals. |
+| `./herdr-lab machine ID` | Register an existing core in the default host Herdr GUI. |
+| `./herdr-lab attach ID` | Open the named Codex terminal. Detach with Ctrl+backslash. |
+| `./herdr-lab stop ID` | Stop one server. With live terminals, type its ID to confirm. |
+| `./herdr-lab stop-empty` | Stop cores with zero live terminals, skipping unknown status. |
+
+For automatic registration, launch with `./herdr-lab --single --online --machine`.
+The host adds `sandbox-<lowercase-id>` via `hc machine add --via` after the lab starts.
+For example, `./herdr-lab machine OpEkkw-b` registers `sandbox-opekkw-b`.
+Existing registrations for the same core keep their names. The GUI can
+control every terminal on that core. The connection checks for the private
+socket before running the command supplied by hc. Registration persists
+after shutdown. Use `hc machine rm sandbox-<lowercase-id>` to forget a registration
+without stopping the server. Substitute the actual name for an existing alias.
+
+Use the full case-sensitive ID from the first column. Discovery checks the
+running core's working directory, open state lock, sandbox status and private
+socket. Stale files and stopped servers are omitted. Stopping a core leaves
+its workspace and state, including copied credentials, on disk.
+
+The example assumes the Herdr Core app bundle location in
+`examples/herdr.toml`. It enables the LaunchServices daemon lookup for
+AppKit registration for every process in the profile. A launchd startup
+warning is expected when hc falls back to starting directly. The server
+may exit with the launching app. Use a live socket only, since a host
+client could otherwise start a replacement server outside Seatbelt.
 
 ## IPC and network
 

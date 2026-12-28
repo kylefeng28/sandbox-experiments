@@ -1,0 +1,19 @@
+# Standalone Herdr profile. Inherit belt's standard integrations and home
+# listings. Keep Herdr-specific grants here so other profiles stay unchanged.
+[run]
+codex_home = true
+scope = "herdr-lab"
+
+[paths]
+# The hc symlink resolves into this app bundle.
+read = ["~/.local/share/herdr-core/current", "~/.local/share/herdr-core/active/Herdr Core.app"]
+
+[ipc]
+multiplexers = true
+
+# [network]
+# mode = "off"
+
+# The holder calls NSApplication.sharedApplication during startup.
+[features]
+launchservices = true

@@ -1,0 +1,87 @@
+#!/bin/bash
+# Run from a trusted Terminal. Only belt invokes the inner script.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+case ${1:-} in
+    list|machine|attach|stop|stop-empty) exec python3 -I herdr_sessions.py "$@" ;;
+esac
+usage() {
+    echo "Usage: ./herdr-lab [--online] [--single] [--machine] [--copy-codex-auth] [--copy-codex-config]
+       ./herdr-lab list | machine ID | attach ID | stop ID | stop-empty"
+}
+options=(-c examples/herdr.toml)
+names=(codex-a codex-b)
+register=no
+for option in "$@"; do
+    case "$option" in
+        --online) options+=(-c examples/online.toml) ;;
+        --machine) register=yes ;;
+        --single) names=(codex-a) ;;
+        --copy-codex-auth|--copy-codex-config) options+=("$option") ;;
+        --help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
+# A broad filesystem grant can still leave the process under Seatbelt.
+python3 - <<'PY'
+import ctypes
+import os
+import sys
+
+check = getattr(ctypes.CDLL(None), "sandbox_check", None)
+if check is not None and check(os.getpid(), None, 0) == 1:
+    sys.exit("Already sandboxed. Run ./herdr-lab in a regular macOS Terminal "
+             "so belt can apply its own Seatbelt profile.")
+PY
+lab=$(mktemp -d /private/tmp/hclab.XXXXXX)
+printf 'Lab directory %s\n' "$lab"
+echo fixture > "$lab/outside"
+inner=$(cat <<'INNER'
+set -euo pipefail
+umask 077
+[[ $TMPDIR == /private/tmp/belt-*/ && $HC_SOCKET == "${TMPDIR}hc.sock" ]]
+[[ -d ${CODEX_HOME:?} ]]
+export SHELL=/bin/bash
+# Keep Git from following a host ~/.gitconfig symlink outside the profile.
+export GIT_CONFIG_GLOBAL="$XDG_CONFIG_HOME/git/config"
+mkdir "$XDG_CONFIG_HOME/git" "$XDG_CONFIG_HOME/herdr-core"
+printf 'notes = false\n' > "$XDG_CONFIG_HOME/herdr-core/config.toml"
+printf 'Workspace %s\nSocket %s\n' "$PWD" "$HC_SOCKET"
+hc -V
+codex --version
+hc server start
+[[ -S $HC_SOCKET && -O $HC_SOCKET ]] || { echo "Missing private socket" >&2; exit 1; }
+hc server status
+# Check a real PTY before starting the agent. A missing fixture is a failure.
+hc run --timeout 10 -- /bin/bash --noprofile --norc -ec '
+    test "$HC_SOCKET" = "$1"
+    test "$CODEX_HOME" = "$2"
+    test "$PWD" = "$3"
+    python3 -c "import pathlib, sys
+try:
+    pathlib.Path(sys.argv[1]).read_bytes()
+except PermissionError:
+    print(\"PTY denied outside fixture\")
+else:
+    sys.exit(\"Unexpected fixture access\")" "$4"
+    codex --version
+' probe "$HC_SOCKET" "$CODEX_HOME" "$PWD" "$1"
+hc run --bg --name "$2" -- "$(command -v codex)" --no-daemon --sandbox danger-full-access --ask-for-approval on-request
+printf 'Attach with HC_SOCKET=%q hc attach %q\n' "$HC_SOCKET" "$2"
+sleep 2
+hc ls --table
+hc read "$2"
+INNER
+)
+for name in "${names[@]}"; do
+    lab_id="${lab##*.}-${name#codex-}"
+    echo "Lab ID $lab_id"
+    mkdir "$lab/$name"
+    ./belt --no-user-config -w "$lab/$name" \
+        "${options[@]}" run -- /bin/bash --noprofile --norc -c "$inner" \
+        lab "$lab/outside" "$name"
+    if [[ $register == yes ]]; then
+        python3 -I herdr_sessions.py machine "$lab_id"
+    fi
+done
