@@ -146,6 +146,21 @@ CLIPBOARD = """(allow mach-lookup (global-name "com.apple.pasteboard.1"))
 """
 
 
+NOTIFICATIONS = """(allow mach-lookup
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.distributed_notifications@Uv3")
+  (global-name "com.apple.distributed_notifications@1v3")
+  (global-name "com.apple.usernoted.daemon_client")
+  (global-name "com.apple.usernotifications.usernotificationservice")
+  (global-name "com.apple.CoreServices.coreservicesd")
+  (global-name "com.apple.lsd.mapdb")
+  (global-name "com.apple.lsd.modifydb")
+  (global-name "com.apple.coreservices.quarantine-resolver"))
+(allow mach-lookup (xpc-service-name "com.apple.hiservices-xpcservice"))
+(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))
+"""
+
+
 def mac_services(features):
     policy = ""
     if features["keychain"]:
@@ -160,11 +175,10 @@ def mac_services(features):
     if features["clipboard"]:
         policy += CLIPBOARD
     if features["notifications"]:
-        policy += '(allow mach-lookup (global-name "com.apple.system.notification_center"))\n'
-        policy += '(allow mach-lookup (xpc-service-name "com.apple.hiservices-xpcservice"))\n'
-        policy += (
-            '(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))\n'
-        )
+        policy += NOTIFICATIONS
+        prefs = Path.home() / "Library/Preferences/com.apple.LaunchServices"
+        for name in ("com.apple.LaunchServices.plist", "com.apple.launchservices.secure.plist"):
+            policy += f"(allow file-read* (literal {quote(prefs / name)}))\n"
     return policy
 
 

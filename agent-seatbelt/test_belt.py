@@ -131,20 +131,30 @@ class Tests(unittest.TestCase):
         disabled = self.cli("-c", override, "profile")
         override.write_text("features.logging=false\nfeatures.keychain=false")
         enabled = self.cli("-c", override, "profile")
-        for name in ["com.apple.system.notification_center", "apple.shm.notification_center"]:
-            self.assertIn(name, enabled)
-            self.assertNotIn(name, disabled)
-        self.assertIn(
-            '(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))',
-            enabled,
-        )
+        defaults = self.cli("profile")
         restricted = self.cli("-c", CLI.parent / "examples/restricted.toml", "profile")
-        self.assertNotIn("notification_center", restricted)
-        lookup = '(allow mach-lookup (xpc-service-name "com.apple.hiservices-xpcservice"))'
-        self.assertIn(lookup, enabled)
-        self.assertIn(lookup, self.cli("profile"))
-        for policy in (disabled, restricted):
-            self.assertNotIn("com.apple.hiservices-xpcservice", policy)
+        prefs = self.home / "Library/Preferences/com.apple.LaunchServices"
+        grants = [
+            '(global-name "com.apple.system.notification_center")',
+            '(global-name "com.apple.distributed_notifications@Uv3")',
+            '(global-name "com.apple.distributed_notifications@1v3")',
+            '(global-name "com.apple.usernoted.daemon_client")',
+            '(global-name "com.apple.usernotifications.usernotificationservice")',
+            '(global-name "com.apple.CoreServices.coreservicesd")',
+            '(global-name "com.apple.lsd.mapdb")',
+            '(global-name "com.apple.lsd.modifydb")',
+            '(global-name "com.apple.coreservices.quarantine-resolver")',
+            '(allow mach-lookup (xpc-service-name "com.apple.hiservices-xpcservice"))',
+            '(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))',
+            f'(allow file-read* (literal "{prefs}/com.apple.LaunchServices.plist"))',
+            f'(allow file-read* (literal "{prefs}/com.apple.launchservices.secure.plist"))',
+        ]
+        for grant in grants:
+            self.assertIn(grant, defaults)
+            self.assertIn(grant, enabled)
+            self.assertNotIn(grant, disabled)
+            self.assertNotIn(grant, restricted)
+        self.assertNotIn(f'(subpath "{prefs}")', defaults)
         for policy in (enabled, disabled, restricted):
             self.assertIn('(global-name "com.apple.FSEvents")', policy)
 
