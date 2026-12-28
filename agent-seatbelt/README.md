@@ -143,19 +143,28 @@ If the error persists, run this immediately after the failure outside the sandbo
 
 ## Herdr Core lab
 
-Run `./herdr-lab` from a trusted macOS Terminal. It creates two isolated
-workspaces with separate Herdr Core servers, private `HC_SOCKET` paths and
-empty `CODEX_HOME` directories under `~/.agent-seatbelt/generic-<hash>/codex`.
+Run `/path/to/agent-seatbelt/herdr-lab --single --machine` from your project
+in a regular macOS Terminal. Both Herdr Core and Codex start in the directory
+you invoked the launcher from. Use `-w DIR` or `--workspace DIR` to select
+a different project. Relative paths resolve from your current directory.
+
+Without `--single`, **both labs can edit the same project**. Each launch
+creates separate Herdr Core servers, private sockets and fresh Codex homes
+under `~/.agent-seatbelt/generic-<hash>/codex`. To isolate project edits,
+launch separately from different worktrees. Existing cores keep their original
+workspace and permissions. Use `herdr-lab list` to check the workspace.
+
+Like belt, the launcher loads `~/.agent-seatbelt/config.toml` before the
+Herdr profile. Use `--no-user-config` to skip your personal settings.
 The standalone [Herdr profile](examples/herdr.toml) inherits Keychain, Git,
 Darwin cache, logging, notifications, clipboard and home directory listings
 from belt. It also enables LaunchServices and private multiplexer sockets.
-Add future Herdr grants there. The launcher skips personal belt configuration
-and uses a lab-local `$XDG_CONFIG_HOME/git/config` for global Git settings.
+Add future Herdr grants there. The launcher uses a lab-local `$XDG_CONFIG_HOME/git/config` for global Git settings.
 Host Git identity, aliases and credential helpers are not imported.
 
 Each server runs a terminal denial check before starting Codex. Use the
 printed attach commands to inspect the sign-in screens. Ctrl+backslash
-detaches. The default lab copies no credentials and does not launch the GUI.
+detaches. The lab copies credentials only if enabled by a flag or your configuration. It does not launch the GUI.
 
 Use `./herdr-lab --copy-codex-auth --copy-codex-config` to seed both new
 homes. Each flag works independently. The first copies `~/.codex/auth.json`

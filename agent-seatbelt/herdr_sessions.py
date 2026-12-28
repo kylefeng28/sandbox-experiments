@@ -12,6 +12,27 @@ import stat
 import subprocess
 
 
+def lab_identity(root, socket, paths):
+    """Match the open lock to belt's canonical workspace and launch scope."""
+    match = re.fullmatch(r"/private/tmp/belt-[a-f0-9]{20}/hc(?:-([A-Za-z0-9]{6}-[ab]))?\.sock", socket)
+    if not match:
+        return None
+    name = match.group(1)
+    if name:
+        scope = "herdr-lab-" + name
+    else:
+        # Older launches used a dedicated scratch workspace and a fixed scope.
+        old = re.fullmatch(r"/private/tmp/hclab\.([A-Za-z0-9]{6})/codex-([ab])", root)
+        if not old:
+            return None
+        name = "-".join(old.groups())
+        scope = "herdr-lab"
+    key = hashlib.sha256(os.fsencode(root) + b"\0" + scope.encode()).hexdigest()[:16]
+    state = Path.home() / ".agent-seatbelt" / ("generic-" + key)
+    lock = state / "state/herdr-core/default/core.lock"
+    return name if str(lock) in paths else None
+
+
 def discover():
     result = subprocess.run(
         ["/usr/sbin/lsof", "-nP", "-a", "-u", str(os.getuid()), "-c", "herdr-core", "-Fpn"],
@@ -23,17 +44,13 @@ def discover():
     for block in re.split(r"(?m)^p(?=\d)", result.stdout)[1:]:
         pid, *files = block.splitlines()
         paths = {line[1:] for line in files if line.startswith("n")}
-        cwd = re.search(r"(?m)^fcwd\nn(/private/tmp/hclab\.([A-Za-z0-9]{6})/codex-([ab]))$", block)
+        cwd = re.search(r"(?m)^fcwd\nn(/.+)$", block)
         if not cwd or check(int(pid), None, 0) != 1:
             continue
-        root, lab, slot = cwd.groups()
-        key = hashlib.sha256(os.fsencode(root) + b"\0herdr-lab").hexdigest()[:16]
-        state = Path.home() / ".agent-seatbelt" / ("generic-" + key)
-        lock = state / "state/herdr-core/default/core.lock"
-        if str(lock) not in paths:
-            continue
+        root = cwd.group(1)
         for path in paths:
-            if not re.fullmatch(r"/private/tmp/belt-[a-f0-9]{20}/hc\.sock", path):
+            name = lab_identity(root, path, paths)
+            if name is None:
                 continue
             sock = Path(path)
             try:
@@ -43,7 +60,7 @@ def discover():
             if (not stat.S_ISDIR(parent.st_mode) or not stat.S_ISSOCK(info.st_mode)
                     or any(f.st_uid != os.getuid() or f.st_mode & 0o077 for f in (parent, info))):
                 continue
-            yield (info.st_mtime, f"{lab}-{slot}", int(pid), path)
+            yield (info.st_mtime, name, int(pid), path, root)
 
 
 def host_env():
@@ -144,8 +161,8 @@ def main():
         if len(labs) != 1:
             parser.error("No unique running lab with that ID. Run ./herdr-lab list")
     if args.action == "list":
-        print("ID        STARTED      PID    LIVE  SOCKET")
-    for stamp, name, pid, path in labs:
+        print("ID        STARTED      PID    LIVE  SOCKET                                          WORKSPACE")
+    for stamp, name, pid, path, root in labs:
         if args.action == "machine":
             try:
                 register_machine(name, pid, path)
@@ -160,7 +177,7 @@ def main():
             live = None
         if args.action == "list":
             when = datetime.datetime.fromtimestamp(stamp).strftime("%m-%d %H:%M")
-            print(f"{name}  {when}  {pid:5}  {str(live) if live is not None else '?':>4}  {path}")
+            print(f"{name}  {when}  {pid:5}  {str(live) if live is not None else '?':>4}  {path}  {root}")
         elif args.action == "attach":
             if not live:
                 parser.error("This core has no live terminals")

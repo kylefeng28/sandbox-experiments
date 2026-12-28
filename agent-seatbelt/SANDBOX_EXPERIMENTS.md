@@ -377,3 +377,14 @@ the machine name while preserving the lab ID fixed registration. The host
 reported a connected machine with two terminals. A second registration
 recognized the existing core. GUI rendering was not inspected. Both disposable
 test cores were stopped. The requested machine was left connected.
+
+### 2026-12-27 · Herdr project workspace
+
+Launched two cores via a symlink from a disposable project with a space in
+its name. Both used the caller's directory, loaded belt's personal settings,
+and denied access to the outside fixture. Verified each live Codex process's
+working directory with lsof. Each core read the project fixture and created a
+separate proof file. The two sockets and CODEX_HOME paths differed. Session
+discovery listed both project cores alongside older scratch labs. Exited the
+two test Codex processes and stopped their empty cores. Test fixtures and
+private state remain on disk. No existing lab was moved or restarted.

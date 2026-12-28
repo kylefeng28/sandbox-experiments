@@ -1,7 +1,12 @@
 import contextlib
+import hashlib
 import io
 import json
+import os
+from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -10,7 +15,7 @@ import herdr_sessions as sessions
 
 class Management(unittest.TestCase):
     def invoke(self, args, counts):
-        labs = [(3, "abcdef-a", 1, "/lab/a"), (2, "abcdef-b", 2, "/lab/b")]
+        labs = [(3, "abcdef-a", 1, "/lab/a", "/project"), (2, "abcdef-b", 2, "/lab/b", "/project")]
         with (patch("sys.argv", ["herdr-lab", *args]),
               patch.object(sessions, "discover", return_value=labs),
               patch.object(sessions, "status", side_effect=counts),
@@ -116,3 +121,45 @@ class Management(unittest.TestCase):
             sessions.ensure_gui_labels("abcdef-b", "/lab/b")
             read.assert_called_once()
             run.assert_not_called()
+
+
+class Workspaces(unittest.TestCase):
+    def test_lock_matches_project_and_scope(self):
+        def lock(root, scope):
+            key = hashlib.sha256(os.fsencode(root) + b"\0" + scope.encode()).hexdigest()[:16]
+            return str(Path.home() / f".agent-seatbelt/generic-{key}/state/herdr-core/default/core.lock")
+
+        root = "/projects/Example Project"
+        prefix = "/private/tmp/belt-0123456789abcdef0123/hc"
+        paths = {lock(root, "herdr-lab-Abcd12-a")}
+        sock = prefix + "-Abcd12-a.sock"
+        self.assertEqual(sessions.lab_identity(root, sock, paths), "Abcd12-a")
+        self.assertIsNone(sessions.lab_identity("/other", sock, paths))
+        self.assertIsNone(sessions.lab_identity(root, prefix + "-Abcd12-b.sock", paths))
+        self.assertIsNone(sessions.lab_identity(root, prefix + ".sock", paths))
+        old = "/private/tmp/hclab.Abcd12/codex-b"
+        self.assertEqual(sessions.lab_identity(old, prefix + ".sock", {lock(old, "herdr-lab")}),
+                         "Abcd12-b")
+
+    @unittest.skipUnless(os.uname().sysname == "Darwin", "macOS launcher")
+    def test_launch_from_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            project = base / "test project"
+            project.mkdir()
+            launcher = base / "herdr-lab"
+            shutil.copy(Path(__file__).with_name("herdr-lab"), launcher)
+            (project / "launch").symlink_to(launcher)
+            stub = base / "belt"
+            stub.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+            stub.chmod(0o700)
+            # Keep the launcher's temporary fixture under test cleanup.
+            (base / "mktemp").write_text('#!/bin/bash\n/usr/bin/mktemp -d "$TEST_ROOT/hclab.XXXXXX"\n')
+            (base / "mktemp").chmod(0o700)
+            env = dict(os.environ, PATH=f"{base}:/usr/bin:/bin", TEST_ROOT=str(base))
+            for options, workspace in [([], str(project)), (["-w", "subdir", "--no-user-config"], "subdir")]:
+                args = subprocess.check_output(["./launch", "--single", *options],
+                                               cwd=project, env=env, text=True).splitlines()
+                self.assertEqual(args[args.index("-w") + 1], workspace)
+                self.assertEqual("--no-user-config" in args, bool(options))
+                self.assertIn(str(base / "examples/herdr.toml"), args)
