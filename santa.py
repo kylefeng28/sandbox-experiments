@@ -123,23 +123,38 @@ class FileAccessPolicy:
     update_interval_sec: int
 
 
+@dataclass(frozen=True)
+class SantaConfig:
+    file_access_policy: FileAccessPolicy
+    execution_rules: Path | None
+
+
+def source_path(config, section, value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{section}.source must name a YAML file")
+    return config.parent / Path(value).expanduser()
+
+
 def load_config(path=CONFIG, source_override=None):
     data = yaml.load(path.read_text(encoding="utf-8"), Loader=PolicyLoader)
-    fields(data, {"file_access_policy"})
+    fields(data, {"file_access_policy"}, {"execution_rules"})
+    execution_source = None
+    if "execution_rules" in data:
+        rules = data["execution_rules"]
+        fields(rules, {"source"})
+        execution_source = source_path(path, "execution_rules", rules["source"])
     faa = data["file_access_policy"]
     fields(faa, {"source", "deployed_path", "update_interval_sec"})
-    source = faa["source"]
+    source = source_path(path, "file_access_policy", faa["source"])
     destination = faa["deployed_path"]
     interval = faa["update_interval_sec"]
-    if not isinstance(source, str) or not source.strip():
-        raise ValueError("file_access_policy.source must name a YAML file")
     if (not isinstance(destination, str) or not destination.startswith("/")
             or any(part in ("", ".", "..") for part in destination.split("/")[1:])):
         raise ValueError("file_access_policy.deployed_path must be an absolute file path")
     if type(interval) is not int or interval < 15:
         raise ValueError("file_access_policy.update_interval_sec must be an integer of at least 15 seconds")
-    rules = source_override or path.parent / Path(source).expanduser()
-    return FileAccessPolicy(rules, Path(destination), interval)
+    policy_config = FileAccessPolicy(source_override or source, Path(destination), interval)
+    return SantaConfig(policy_config, execution_source)
 
 
 def policy(source):
@@ -184,8 +199,8 @@ def write_plist(result, output):
 
 
 def check_import(config, dry_run):
-    policy(config.source.read_text(encoding="utf-8"))
-    checked_profile(config)
+    policy(config.file_access_policy.source.read_text(encoding="utf-8"))
+    checked_profile(config.file_access_policy)
     safety.require_safe(safety.faa_issues(safety.load_plist(STAGED)))
     if not dry_run:
         safety.require_safe(safety.config_issues(safety.load_plist(PREFS), installed=True))
@@ -196,8 +211,8 @@ def check_execution(rows):
 
 
 def stage(config, generate_profile=False):
-    result = policy(config.source.read_text(encoding="utf-8"))
-    profile = checked_profile(config)
+    result = policy(config.file_access_policy.source.read_text(encoding="utf-8"))
+    profile = checked_profile(config.file_access_policy)
     write_plist(result, STAGED)
     if generate_profile:
         output = ROOT / "generated.mobileconfig"
@@ -255,7 +270,7 @@ def approve(paths, compiler, dry_run):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--santa-config", type=Path, default=CONFIG, help="profile settings (default: santa.yaml)")
+    parser.add_argument("--santa-config", type=Path, default=CONFIG, help="profile and rule sources (default: santa.yaml)")
     parser.add_argument("--config", type=Path, help="override the FAA rules YAML source")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--doctor", action="store_true", help="check installed policies and core OS processes")
@@ -263,8 +278,9 @@ def main():
     actions.add_argument("--install", action="store_true", help="install after generation and lint")
     actions.add_argument("--approve", nargs="+", type=Path, metavar="PATH", help="allow binaries or apps")
     actions.add_argument("--compiler", nargs="+", type=Path, metavar="PATH", help="mark trusted compilers")
-    actions.add_argument("--import", dest="rules", type=Path, metavar="YAML",
-                         help="review and import execution rules")
+    actions.add_argument("--import", dest="rules", type=Path, metavar="YAML", nargs="?",
+                         default=argparse.SUPPRESS,
+                         help="review and import execution_rules.source or an explicit YAML file")
     actions.add_argument("--info", nargs="+", metavar="NAME", help="inspect a command, binary or app")
     parser.add_argument("--from-export", type=Path, help="compare against a saved export (dry runs only)")
     parser.add_argument("--dry-run", action="store_true", help="preview execution rule commands")
@@ -274,14 +290,20 @@ def main():
     args = parser.parse_args(argv)
     if args.doctor:
         raise SystemExit(safety.doctor(args.from_export))
-    if args.from_export and not (args.rules and args.dry_run):
+    importing = hasattr(args, "rules")
+    if args.from_export and not (importing and args.dry_run):
         parser.error("--from-export requires doctor or --import and --dry-run")
-    if args.rules:
-        data = yaml.load(args.rules.read_text(), Loader=PolicyLoader)
+    if importing:
+        config = load_config(args.santa_config, args.config)
+        source = args.rules or config.execution_rules
+        if source is None:
+            parser.error("set execution_rules.source in your Santa config or use --import FILE")
+        print(f"Execution rules: {source}")
+        data = yaml.load(source.read_text(encoding="utf-8"), Loader=PolicyLoader)
         if isinstance(data, dict):
             fields(data, {"rules"})
             data = data["rules"]
-        check_import(load_config(args.santa_config, args.config), args.dry_run)
+        check_import(config, args.dry_run)
         execution.import_rules(data, args.dry_run, args.from_export, check_existing=check_execution)
     elif args.info:
         execution.inspect(args.info)
@@ -293,7 +315,7 @@ def main():
         config = load_config(args.santa_config, args.config)
         stage(config, args.generate_profile)
         if args.install:
-            install(config)
+            install(config.file_access_policy)
 
 
 if __name__ == "__main__":

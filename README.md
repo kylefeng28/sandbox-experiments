@@ -5,18 +5,21 @@
 3. Run `./santa.py --install` to regenerate, verify the managed preference and install with sudo as `root:wheel`, mode `0644`. The destination directory `/etc/santa` must exist.
 4. Check `santactl status` after Santa refreshes. Check that Santa has Full Disk Access if the daemon is unreachable.
 
-## Device profile settings
+## Santa configuration
 
-Edit `santa.yaml` to choose the FAA source and configure the Santa device profile.
+Edit `santa.yaml` to choose both rule files and configure the Santa device profile.
 
 ```yaml
 file_access_policy:
   source: file_access_rules.yaml
   deployed_path: /etc/santa/file_access_rules.xml
   update_interval_sec: 15
+
+execution_rules:
+  source: execution_rules.yaml
 ```
 
-The source is relative to `santa.yaml` or absolute. The generated profile uses
+Both sources can be absolute or relative to the selected Santa configuration file. The generated profile uses
 `deployed_path` for `FileAccessPolicyPlist` and `update_interval_sec` for
 `FileAccessPolicyUpdateIntervalSec`. Use an absolute destination and an integer
 interval of at least 15 seconds.
@@ -26,7 +29,7 @@ through Device Management when the path or interval changes. The original
 `santa.mobileconfig` remains the template. Run `./santa.py --install` to install only
 the FAA plist after the managed path matches the configured destination.
 
-Use `--santa-config other.yaml` for a different profile configuration or
+Use `--santa-config other.yaml` for a different Santa configuration or
 `--config rules.yaml` to override just the FAA source for one run.
 
 ## Doctor and startup safeguards
@@ -83,19 +86,24 @@ See [Santa file access behavior](https://northpole.dev/features/faa/) and [polic
 
 ```sh
 # Offline comparison against your existing export. No sudo required.
-./santa.py --import execution_rules.yaml --dry-run --from-export santa-export.json
+./santa.py --import --dry-run --from-export santa-export.json
 
 # Inspect one command or app with codesign, spctl and Santa.
 ./santa.py --info uv /Applications/iTerm.app
 
 # Review against a fresh export from Santa.
-./santa.py --import execution_rules.yaml
+./santa.py --import
 ```
 
 Run as your own user so paths and toolchains resolve correctly. Live comparison uses
 `sudo santactl rule --export` even for a live dry run. At the prompt, press Enter
 to cancel, `d` to print commands, or `y` to apply. Explicit `--dry-run` prints commands
 without a prompt. A saved export can only be used for preview.
+
+Only `--import` reads the execution rules. Generation and FAA installation leave
+execution rules alone. Use `./santa.py --import other.yaml` to override
+`execution_rules.source` for one run. This also works with older configurations
+that omit the execution section.
 
 For a smaller custom file, use the same format as `execution_rules.yaml`.
 

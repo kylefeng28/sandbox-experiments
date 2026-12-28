@@ -41,6 +41,41 @@ class SantaTests(unittest.TestCase):
             self.assertEqual(payload["FileAccessPolicyPlist"], "/Library/Santa/custom.plist")
             self.assertEqual(payload["FileAccessPolicyUpdateIntervalSec"], 42)
 
+    @patch("execution.import_rules")
+    def test_execution_source_and_override(self, import_rules):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config = root / "custom.yaml"
+            config.write_text("""file_access_policy:
+  source: files.yaml
+  deployed_path: /etc/santa/custom.xml
+  update_interval_sec: 30
+execution_rules:
+  source: apps.yaml
+""")
+            (root / "files.yaml").write_text(SAMPLE)
+            (root / "apps.yaml").write_text("rules: [{type: binary, path: /bin/ls}]")
+            override = root / "override.yaml"
+            override.write_text("- {type: binary, path: /bin/cat}")
+            argv = ["santa.py", "--santa-config", str(config), "--import"]
+            for args, expected in [([], "/bin/ls"), ([str(override)], "/bin/cat")]:
+                with patch("sys.argv", argv + args + ["--dry-run", "--from-export", "local.json"]):
+                    santa.main()
+                import_rules.assert_called_once_with(
+                    [{"type": "binary", "path": expected}], True,
+                    Path("local.json"), check_existing=santa.check_execution,
+                )
+                import_rules.reset_mock()
+
+    def test_invalid_execution_source(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "custom.yaml"
+            for invalid in ["null", "[]", "{source: ''}", "{source: false}", "{typo: apps.yaml}"]:
+                config.write_text(santa.CONFIG.read_text().split("execution_rules:")[0]
+                                  + f"execution_rules: {invalid}\n")
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    santa.load_config(config)
+
     def test_invalid_profile_settings(self):
         with self.assertRaises(ValueError):
             santa.policy("FileAccessPolicyUpdateIntervalSec: 15\n" + SAMPLE)
