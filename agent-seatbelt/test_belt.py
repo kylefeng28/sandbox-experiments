@@ -137,6 +137,22 @@ class Tests(unittest.TestCase):
         self.assertNotIn(f'(subpath "{self.home}")', policy)
         self.assertIn(f'(vnode-type DIRECTORY) (literal "{self.home}/tools")', policy)
 
+    def test_resolver_access(self):
+        for mode in ("outbound", "off", "proxy"):
+            with self.subTest(mode=mode):
+                config = belt["settings"]([])
+                config["network"]["mode"] = mode
+                policy = belt["profile"](config, self.root, self.home / "state", self.home / "tmp")
+                self.assertIn('(allow system-info (info-type "vfs.disk-space"))', policy)
+                self.assertEqual("net.link.addr" in policy, mode == "outbound")
+                self.assertEqual("mDNSResponder" in policy, mode == "outbound")
+                if mode == "outbound":
+                    self.assertIn(
+                        '(allow network-outbound (literal "/private/var/run/mDNSResponder"))',
+                        policy,
+                    )
+                self.assertNotIn('(subpath "/private/var/run")', policy)
+
     def test_ipc(self):
         config = belt["settings"](
             [CLI.parent / "examples/mux.toml", CLI.parent / "examples/proxy.toml"]

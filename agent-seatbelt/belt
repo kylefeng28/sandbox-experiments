@@ -88,6 +88,7 @@ SYSTEM = [
 BASE = r"""(version 1)
 (deny default)
 (allow process-fork sysctl-read ipc-posix-sem pseudo-tty)
+(allow system-info (info-type "vfs.disk-space"))
 (allow sysctl-write (sysctl-name "kern.grade_cputype"))
 (allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
 (allow signal process-info* (target same-sandbox))
@@ -137,6 +138,9 @@ def network(config, tmp):
     policy = ""
     if net["mode"] == "outbound":
         policy += '(allow network-outbound (remote ip "*:*"))\n'
+        # macOS resolves names via a Unix socket, independently of IP access.
+        policy += '(allow network-outbound (literal "/private/var/run/mDNSResponder"))\n'
+        policy += '(allow system-info (info-type "net.link.addr"))\n'
     elif net["mode"] == "proxy":
         if not 1 <= net["port"] <= 65535:
             raise ValueError("invalid proxy port")
