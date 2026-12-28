@@ -99,6 +99,13 @@ class Tests(unittest.TestCase):
         file.write_text('santa.read = ["~/.ssh"]')
         self.cli("-c", file, "santa", ok=False)
 
+    def test_mobileconfig(self):
+        profile = plistlib.loads(self.cli("mobileconfig").encode())
+        self.assertEqual(profile["PayloadScope"], "System")
+        payload, = profile["PayloadContent"]
+        self.assertEqual(payload["PayloadType"], "com.northpolesec.santa")
+        self.assertEqual(payload["FileAccessPolicy"], plistlib.loads(self.cli("santa").encode()))
+
     @unittest.skipUnless(sys.platform == "darwin", "macOS compiler")
     def test_compile(self):
         lib = ctypes.CDLL("/usr/lib/libsandbox.dylib")

@@ -10,6 +10,7 @@ import secrets
 import subprocess
 import sys
 import tomllib
+import uuid
 
 DEFAULTS = {
     "paths": {"read": [], "write": [], "deny": []},
@@ -203,7 +204,23 @@ def santa(options):
                             "AuditOnly": options["audit"], "AllowReadAccess": readable,
                             "ParentDirectoryProtection": "enforce"},
             }
-    return plistlib.dumps({"Version": "1", "WatchItems": rules})
+    return {"Version": "1", "WatchItems": rules}
+
+
+def mobileconfig(policy, audit):
+    mode = "Audit" if audit else "Enforce"
+
+    def payload(kind, identifier):
+        return {
+            "PayloadType": kind, "PayloadVersion": 1, "PayloadIdentifier": identifier,
+            "PayloadDisplayName": f"Agent Seatbelt — Santa FAA ({mode})",
+            "PayloadUUID": str(uuid.uuid5(uuid.NAMESPACE_DNS, identifier)).upper(),
+        }
+
+    profile = payload("Configuration", "local.agent-seatbelt")
+    santa_config = payload("com.northpolesec.santa", "local.agent-seatbelt.faa")
+    santa_config["FileAccessPolicy"] = policy
+    return dict(profile, PayloadScope="System", PayloadContent=[santa_config])
 
 
 def main():
@@ -211,14 +228,17 @@ def main():
     parser.add_argument("-c", "--config", action="append", default=[])
     parser.add_argument("-w", "--workspace", type=Path, default=Path.cwd())
     parser.add_argument("-a", "--agent", choices=AGENTS)
-    parser.add_argument("action", choices=["profile", "run", "santa"])
+    parser.add_argument("action", choices=["profile", "run", "santa", "mobileconfig"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     config = settings(args.config)
-    if args.action == "santa":
+    if args.action in ("santa", "mobileconfig"):
         if args.args:
-            parser.error("santa takes no command")
-        sys.stdout.buffer.write(santa(config["santa"]))
+            parser.error(f"{args.action} takes no command")
+        policy = santa(config["santa"])
+        if args.action == "mobileconfig":
+            policy = mobileconfig(policy, config["santa"]["audit"])
+        sys.stdout.buffer.write(plistlib.dumps(policy))
         return
     run = config["run"]
     agent = run["agent"] = args.agent or run["agent"]
