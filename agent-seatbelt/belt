@@ -419,6 +419,9 @@ def mobileconfig(policy, audit):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-c", "--config", action="append", default=[])
+    parser.add_argument(
+        "--no-user-config", action="store_true", help="skip ~/.agent-seatbelt/config.toml"
+    )
     parser.add_argument("-w", "--workspace", type=Path, default=Path.cwd())
     parser.add_argument("-a", "--agent", choices=AGENTS)
     parser.add_argument(
@@ -427,6 +430,18 @@ def main():
     parser.add_argument("action", choices=["profile", "run", "santa", "mobileconfig"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    home = Path.home()
+    storage = home / ".agent-seatbelt"
+    if args.action in ("run", "profile") and not args.no_user_config:
+        personal = storage / "config.toml"
+        try:
+            info = personal.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+                raise ValueError(f"unsafe user config: {personal}")
+            args.config.insert(0, personal)
     config = settings(args.config)
     if args.action in ("santa", "mobileconfig"):
         if args.args:
@@ -445,8 +460,6 @@ def main():
             parser.error("--copy-codex-auth requires the codex agent")
         config["codex"]["copy_auth"] = True
     root = args.workspace.resolve(strict=True)
-    home = Path.home()
-    storage = home / ".agent-seatbelt"
     protected = [storage, home / ".ssh", home / ".aws", home / ".gnupg"]
     broad = [
         home / name

@@ -17,6 +17,35 @@ Run one process tree in macOS Seatbelt, generate a Santa file access policy for 
 
 The current directory is the default workspace. Keep the launcher, Python installation, PATH and trusted TOML files outside agent-writable directories. No project configuration is loaded automatically. The runner uses exec, so exit codes and the terminal pass through. A launch failure never retries without Seatbelt.
 
+## Everyday and restricted runs
+
+Use `./belt -a codex run` or `./belt -a claude run` for everyday work. All five integrations below are **on by default for every command and its children**. Turn individual features off in TOML, or run with all five disabled and no personal grants.
+
+```sh
+./belt --no-user-config -c examples/restricted.toml -a codex run
+```
+
+| Feature | What it shares with the host |
+| --- | --- |
+| `keychain` | SecurityServer, securityd, CoreAuthentication, Keychain status metadata and the system check socket, plus security notifications. Apps can request credentials. [macOS may prompt](https://support.apple.com/en-gb/guide/mac-help/kychn002/26/mac/26). No raw user Keychain directory grant. |
+| `git` | Read/write access to the nearest enclosing `.git`, even several levels up. This includes history, config, index and hooks. Sibling working files remain outside the workspace. An external Git directory referenced by a worktree file needs an explicit `paths.write` grant. |
+| `darwin_cache` | Read/write access to your shared Darwin cache and temp trees, discovered with `getconf DARWIN_USER_CACHE_DIR` and `getconf DARWIN_USER_TEMP_DIR`. This supports `xcrun_db-*` and exposes other apps’ temporary files to reads and changes. `TMPDIR` stays private. |
+| `logging` | Mach lookups for logd, system logger, analyticsd and its message tracer, plus the syslog socket. Logging and Keychain both use the system notification service. |
+| `clipboard` | Read and replace the system pasteboard through the pasteboard service and local client. Clipboard contents can include secrets. |
+
+The [restricted example](examples/restricted.toml) also turns off home listing and denies the workspace’s own `.git`. Network access is independent. Add `-c examples/offline.toml` before the action to block direct IP and temp execution too. Disabling a service leaves credentials already stored in agent state or supplied through environment variables available.
+
+### Personal defaults
+
+`run` and `profile` automatically load `~/.agent-seatbelt/config.toml` before explicit `-c` files. Use a regular file owned by you with mode 0600. For example, to grant read-only access to two local trees, use the following TOML.
+
+```toml
+[paths]
+read = ["~/.agents", "~/dotfiles"]
+```
+
+Use `--no-user-config` to skip this file. Santa generation only uses explicit configuration files.
+
 **Agent presets** select the outer sandbox for the entire process tree. Codex runs without its shared daemon using `--no-daemon --sandbox danger-full-access --ask-for-approval on-request`. This leaves approval requests available. It does **not** prompt for every command. Claude gets `--settings '{"sandbox":{"enabled":false}}'` with its permission settings left alone. Organization policy can override these options. Generic commands receive no flags. See [Codex permissions](https://developers.openai.com/codex/cli/reference/) and [Claude settings](https://code.claude.com/docs/en/settings).
 
 ## Policy model
@@ -54,6 +83,13 @@ build = true            # redirect build caches
 
 [codex]
 copy_auth = false        # same as --copy-codex-auth when true
+
+[features]
+keychain = true
+git = true
+darwin_cache = true
+logging = true
+clipboard = true
 
 [paths]
 list_home = true         # home metadata and four exact directory listings

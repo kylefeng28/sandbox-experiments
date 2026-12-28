@@ -112,6 +112,22 @@ class Tests(unittest.TestCase):
         (self.root / ".git").symlink_to(outer)
         self.assertIsNone(belt["nearest_git"](nested))
 
+    def test_user_config(self):
+        user = self.home / ".agent-seatbelt/config.toml"
+        user.parent.mkdir(mode=0o700)
+        user.write_text('paths.read=["~/.agents","~/dotfiles"]\nfeatures.clipboard=false')
+        extra = self.home / "app.toml"
+        extra.write_text('paths.read=["~/sdk"]\nfeatures.clipboard=true')
+        policy = self.cli("-c", extra, "profile")
+        for path in (".agents", "dotfiles", "sdk"):
+            self.assertIn(f'(subpath "{self.home}/{path}")', policy)
+        self.assertIn("com.apple.pasteboard.1", policy)
+        self.assertNotIn("com.apple.pasteboard.1", self.cli("profile"))
+        self.assertNotIn("/dotfiles", self.cli("--no-user-config", "profile"))
+        user.chmod(0o666)
+        self.cli("profile", ok=False)
+        self.cli("santa")
+
     def test_launch(self):
         for agent, flag in [("codex", "on-request"), ("claude", "--settings")]:
             with (
