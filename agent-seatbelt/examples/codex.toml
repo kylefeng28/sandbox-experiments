@@ -1,0 +1,6 @@
+[run]
+agent = "codex"
+
+[paths]
+read = [".git/hooks"]
+deny = [".env", ".env.local"]
