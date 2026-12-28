@@ -1,12 +1,12 @@
 import ctypes
 import os
-from pathlib import Path
 import plistlib
 import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 CLI = Path(__file__).resolve().with_name("belt")
@@ -25,7 +25,9 @@ class Tests(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def cli(self, *args, ok=True):
-        result = subprocess.run([CLI, "-w", self.root, *args], text=True, capture_output=True)
+        result = subprocess.run(
+            [CLI, "-w", self.root, *args], text=True, capture_output=True, check=False
+        )
         self.assertEqual(result.returncode == 0, ok, result.stderr)
         return result.stdout
 
@@ -36,21 +38,42 @@ class Tests(unittest.TestCase):
         policy = self.cli("-c", first, "-c", second, "profile")
         for name in ["sdk", "tools", "cache"]:
             self.assertIn(f'(subpath "{self.home}/{name}")', policy)
-        self.assertIn(r'hello \"世界\"/.env', policy.split("(deny file-read*")[-1])
+        self.assertIn(r"hello \"世界\"/.env", policy.split("(deny file-read*")[-1])
         self.assertNotIn(f'(subpath "{self.root.parent}")', policy)
         self.assertNotIn(".ssh", policy)
 
     def test_invalid(self):
         file = self.home / "bad"
-        for data in ['paths.writ = []', 'paths.read = [1]', 'paths.write = [".."]',
-                     'paths.read = ["a\\nb"]', 'run.build = 1']:
+        for data in [
+            "paths.writ = []",
+            "paths.read = [1]",
+            'paths.write = [".."]',
+            'paths.read = ["a\\nb"]',
+            "run.build = 1",
+        ]:
             file.write_text(data)
             self.cli("-c", file, "profile", ok=False)
 
+    def test_reject_broad_roots(self):
+        for root in [self.home, self.root.parent, Path("/")]:
+            self.cli("-w", root, "profile", ok=False)
+
+    def test_layers(self):
+        file = self.home / "override"
+        file.write_text('network.mode="off"\nrun.scope="my-app"\nipc.private=false')
+        config = belt["settings"]([CLI.parent / "examples/proxy.toml", file])
+        policy = belt["profile"](config, self.root, self.home / "state", self.home / "tmp")
+        self.assertNotIn("network-outbound", policy)
+        self.assertNotIn("network-bind", policy)
+        self.assertEqual(config["run"]["scope"], "my-app")
+
     def test_launch(self):
         for agent, flag in [("codex", "on-request"), ("claude", "--settings")]:
-            with patch.object(sys, "argv", ["belt", "-a", agent, "run", "--", "a b"]), \
-                    patch("os.chdir"), patch("os.execve") as execute:
+            with (
+                patch.object(sys, "argv", ["belt", "-a", agent, "run", "--", "a b"]),
+                patch("os.chdir"),
+                patch("os.execve") as execute,
+            ):
                 belt["main"]()
                 binary, argv, env = execute.call_args.args
                 self.assertEqual(binary, "/usr/bin/sandbox-exec")
@@ -63,7 +86,9 @@ class Tests(unittest.TestCase):
                 tmp.rmdir()
 
     def test_ipc(self):
-        config = belt["settings"]([CLI.parent / "examples/mux.toml", CLI.parent / "examples/proxy.toml"])
+        config = belt["settings"](
+            [CLI.parent / "examples/mux.toml", CLI.parent / "examples/proxy.toml"]
+        )
         tmp = self.home / "tmp"
         config["ipc"]["connect"] = ["/private/tmp/bridge.sock"]
         policy = belt["profile"](config, self.root, self.home / "state", tmp)
@@ -78,8 +103,11 @@ class Tests(unittest.TestCase):
 
     def test_santa(self):
         examples = CLI.parent / "examples"
+
         def rules(*args):
-            return plistlib.loads(self.cli("-c", examples / "santa.toml", *args, "santa").encode())["WatchItems"]
+            return plistlib.loads(self.cli("-c", examples / "santa.toml", *args, "santa").encode())[
+                "WatchItems"
+            ]
 
         self.assertTrue(rules()["Private"]["Options"]["AuditOnly"])
         items = rules("-c", examples / "enforce.toml")
@@ -88,11 +116,17 @@ class Tests(unittest.TestCase):
             self.assertEqual(rule["Processes"], [])
         self.assertFalse(items["Private"]["Options"]["AllowReadAccess"])
         for name in [".ssh", ".aws", ".netrc", ".gnupg"]:
-            self.assertIn({"Path": str(self.home / name), "IsPrefix": True}, items["Private"]["Paths"])
+            self.assertIn(
+                {"Path": str(self.home / name), "IsPrefix": True}, items["Private"]["Paths"]
+            )
         self.assertTrue(items["ReadOnly"]["Options"]["AllowReadAccess"])
-        self.assertEqual(items["ReadOnly"]["Paths"], [
-            {"Path": str(self.home / ".ssh" / name), "IsPrefix": False}
-            for name in ["config", "*.pub"]])
+        self.assertEqual(
+            items["ReadOnly"]["Paths"],
+            [
+                {"Path": str(self.home / ".ssh" / name), "IsPrefix": False}
+                for name in ["config", "*.pub"]
+            ],
+        )
 
     def test_santa_conflict(self):
         file = self.home / "policy"
@@ -102,7 +136,7 @@ class Tests(unittest.TestCase):
     def test_mobileconfig(self):
         profile = plistlib.loads(self.cli("mobileconfig").encode())
         self.assertEqual(profile["PayloadScope"], "System")
-        payload, = profile["PayloadContent"]
+        (payload,) = profile["PayloadContent"]
         self.assertEqual(payload["PayloadType"], "com.northpolesec.santa")
         self.assertEqual(payload["FileAccessPolicy"], plistlib.loads(self.cli("santa").encode()))
 

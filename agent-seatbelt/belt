@@ -1,20 +1,21 @@
 #!/usr/bin/env -S python3 -I
 """Generate a macOS Seatbelt profile or run a command under it."""
+
 import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import plistlib
 import secrets
 import subprocess
 import sys
 import tomllib
 import uuid
+from pathlib import Path
 
 DEFAULTS = {
     "paths": {"read": [], "write": [], "deny": []},
-    "run": {"agent": "generic", "env": [], "build": True},
+    "run": {"agent": "generic", "env": [], "build": True, "scope": ""},
     "ipc": {"private": True, "multiplexers": False, "connect": []},
     "network": {"mode": "outbound", "port": 8080},
     "exec": {"no_tmp": False},
@@ -48,21 +49,43 @@ AGENTS = {
     "claude": ["claude", "--settings", '{"sandbox":{"enabled":false}}'],
 }
 
-SYSTEM = """
-/bin /sbin /usr /System /opt/homebrew /Library/Developer /Library/Apple
-/Library/Preferences /Applications/Xcode.app /private/etc /private/var/db/timezone
-/private/var/db/DarwinDirectory /dev/random /dev/urandom /dev/fd /dev/zero
-~/.local/bin ~/.local/share/mise/installs ~/.cargo/bin ~/.rustup/toolchains
-~/.rustup/settings.toml ~/.bun/bin ~/.codex/packages ~/.local/share/claude/versions
-""".split()
+SYSTEM = [
+    "/bin",
+    "/sbin",
+    "/usr",
+    "/System",
+    "/opt/homebrew",
+    "/Library/Developer",
+    "/Library/Apple",
+    "/Library/Preferences",
+    "/Applications/Xcode.app",
+    "/private/etc",
+    "/private/var/db/timezone",
+    "/private/var/db/DarwinDirectory",
+    "/dev/random",
+    "/dev/urandom",
+    "/dev/fd",
+    "/dev/zero",
+    "~/.local/bin",
+    "~/.local/share/mise/installs",
+    "~/.cargo/bin",
+    "~/.rustup/toolchains",
+    "~/.rustup/settings.toml",
+    "~/.bun/bin",
+    "~/.codex/packages",
+    "~/.local/share/claude/versions",
+]
 
 BASE = r"""(version 1)
 (deny default)
 (allow process-fork sysctl-read ipc-posix-sem pseudo-tty)
+(allow sysctl-write (sysctl-name "kern.grade_cputype"))
+(allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
 (allow signal process-info* (target same-sandbox))
 (allow file-read* (literal "/") (literal "/etc") (literal "/tmp") (literal "/var"))
 (allow file-read* file-write-data file-ioctl (literal "/dev/null") (literal "/dev/tty")
-  (literal "/dev/ptmx") (subpath "/dev/fd"))
+  (subpath "/dev/fd"))
+(allow file-read* file-write* file-ioctl (literal "/dev/ptmx"))
 (allow file-read* file-write* (require-all (regex #"^/dev/ttys[0-9]+$")
   (extension "com.apple.sandbox.pty")))
 (allow file-ioctl (regex #"^/dev/ttys[0-9]+$"))
@@ -130,7 +153,7 @@ def profile(config, root, state, tmp):
     read = [absolute(v, root) for v in SYSTEM + paths["read"]]
     write = [root, state, tmp] + [absolute(v, root) for v in paths["write"]]
     deny = [absolute(v, root) for v in paths["deny"]]
-    access = "file-read* file-map-executable process-exec"
+    access = "file-read* file-test-existence file-map-executable process-exec"
     policy = BASE + network(config, tmp)
     for parent in sorted({p for path in read + write for p in path.parents}):
         policy += f"(allow file-read-metadata (literal {quote(parent)}))\n"
@@ -140,8 +163,11 @@ def profile(config, root, state, tmp):
     policy += rule("deny", access + " file-write*", deny)
     if config["exec"]["no_tmp"]:
         darwin = subprocess.check_output(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], text=True)
-        policy += rule("deny", "process-exec file-map-executable",
-                       [tmp, Path("/private/tmp"), Path("/private/var/tmp"), Path(darwin.strip()).resolve()])
+        policy += rule(
+            "deny",
+            "process-exec file-map-executable",
+            [tmp, Path("/private/tmp"), Path("/private/var/tmp"), Path(darwin.strip()).resolve()],
+        )
     return policy
 
 
@@ -149,31 +175,51 @@ def environment(config, state, tmp):
     run = config["run"]
     names = "HOME PATH USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TERM TERM_PROGRAM COLORTERM NO_COLOR"
     env = {k: os.environ[k] for k in names.split() + run["env"] if k in os.environ}
-    dirs = {"XDG_CACHE_HOME": "cache", "XDG_CONFIG_HOME": "config",
-            "XDG_DATA_HOME": "data", "XDG_STATE_HOME": "state"}
+    dirs = {
+        "XDG_CACHE_HOME": "cache",
+        "XDG_CONFIG_HOME": "config",
+        "XDG_DATA_HOME": "data",
+        "XDG_STATE_HOME": "state",
+    }
     if run["agent"] == "codex":
         dirs["CODEX_HOME"] = "codex"
     if run["agent"] == "claude":
         dirs["CLAUDE_CONFIG_DIR"] = "claude"
     if run["build"]:
-        dirs.update(CARGO_HOME="cargo", UV_CACHE_DIR="uv", PIP_CACHE_DIR="pip",
-                    PYTHONUSERBASE="python", npm_config_cache="npm", BUN_INSTALL_CACHE_DIR="bun")
+        dirs.update(
+            CARGO_HOME="cargo",
+            UV_CACHE_DIR="uv",
+            PIP_CACHE_DIR="pip",
+            PYTHONUSERBASE="python",
+            npm_config_cache="npm",
+            BUN_INSTALL_CACHE_DIR="bun",
+        )
     for name, suffix in dirs.items():
         env[name] = str(state / suffix)
     env["TMPDIR"] = str(tmp) + "/"
-    for name in ("TMUX", "TMUX_PANE", "TMUX_TMPDIR", "HERDR_SOCKET_PATH", "HERDR_CLIENT_SOCKET_PATH"):
+    for name in (
+        "TMUX",
+        "TMUX_PANE",
+        "TMUX_TMPDIR",
+        "HERDR_SOCKET_PATH",
+        "HERDR_CLIENT_SOCKET_PATH",
+    ):
         env.pop(name, None)
     if config["ipc"]["multiplexers"]:
-        env.update(TMUX_TMPDIR=str(tmp), HERDR_SOCKET_PATH=str(tmp / "herdr.sock"),
-                   HERDR_CONFIG_PATH=str(state / "herdr.toml"))
+        env.update(
+            TMUX_TMPDIR=str(tmp),
+            HERDR_SOCKET_PATH=str(tmp / "herdr.sock"),
+            HERDR_CONFIG_PATH=str(state / "herdr.toml"),
+        )
     if config["network"]["mode"] == "proxy":
         for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
-            env[key] = f'http://127.0.0.1:{config["network"]["port"]}'
+            env[key] = f"http://127.0.0.1:{config['network']['port']}"
     return env
 
 
 def santa(options):
     """Generate a standalone FileAccessPolicyPlist without scanning the home directory."""
+
     def paths(items):
         result = {}
         for value in items:
@@ -200,9 +246,12 @@ def santa(options):
             rules[name] = {
                 "Paths": [{"Path": p, "IsPrefix": prefix} for p, prefix in entries.items()],
                 "Processes": [],
-                "Options": {"RuleType": "PathsWithAllowedProcesses",
-                            "AuditOnly": options["audit"], "AllowReadAccess": readable,
-                            "ParentDirectoryProtection": "enforce"},
+                "Options": {
+                    "RuleType": "PathsWithAllowedProcesses",
+                    "AuditOnly": options["audit"],
+                    "AllowReadAccess": readable,
+                    "ParentDirectoryProtection": "enforce",
+                },
             }
     return {"Version": "1", "WatchItems": rules}
 
@@ -212,7 +261,9 @@ def mobileconfig(policy, audit):
 
     def payload(kind, identifier):
         return {
-            "PayloadType": kind, "PayloadVersion": 1, "PayloadIdentifier": identifier,
+            "PayloadType": kind,
+            "PayloadVersion": 1,
+            "PayloadIdentifier": identifier,
             "PayloadDisplayName": f"Agent Seatbelt — Santa FAA ({mode})",
             "PayloadUUID": str(uuid.uuid5(uuid.NAMESPACE_DNS, identifier)).upper(),
         }
@@ -247,10 +298,20 @@ def main():
     root = args.workspace.resolve(strict=True)
     home = Path.home()
     storage = home / ".agent-seatbelt"
-    if (not root.is_dir() or home.is_relative_to(root) or root == home / "Projects"
-            or root.is_relative_to(storage) or root == Path("/private/tmp")):
+    protected = [storage, home / ".ssh", home / ".aws", home / ".gnupg"]
+    broad = [
+        home / name
+        for name in ("Projects", "Documents", "Downloads", "Library", ".local", ".config")
+    ]
+    if (
+        not root.is_dir()
+        or home.is_relative_to(root)
+        or root in broad
+        or any(root.is_relative_to(path) for path in protected)
+        or root in (Path("/private"), Path("/private/tmp"), Path("/private/var"))
+    ):
         parser.error("choose a specific project directory")
-    key = hashlib.sha256(os.fsencode(root)).hexdigest()[:16]
+    key = hashlib.sha256(os.fsencode(root) + b"\0" + run["scope"].encode()).hexdigest()[:16]
     state = storage / f"{agent}-{key}"
     # Short, fresh paths keep AF_UNIX within macOS's sun_path limit and
     # prevent a new job from reusing an older, more permissive server.
