@@ -1,5 +1,4 @@
 version: v0.4
-FileAccessPolicyUpdateIntervalSec: 15
 rules:
   ChromeCookies:
     platform_binary: false

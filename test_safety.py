@@ -151,7 +151,7 @@ class SafetyTests(unittest.TestCase):
                 patch.object(santa, "STAGED", staged),
                 self.assertRaisesRegex(ValueError, "CRITICAL"),
             ):
-                santa.check_import(santa.ROOT / "file_access_rules.yaml", True)
+                santa.check_import(santa.load_config(), True)
 
     @patch("safety.COMPONENTS", ["/bin/ls"])
     @patch(

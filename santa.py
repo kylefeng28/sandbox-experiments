@@ -12,6 +12,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -21,7 +22,7 @@ import safety
 
 ROOT = Path(__file__).resolve().parent
 STAGED = ROOT / "file_access_rules.xml"
-DEST = Path("/etc/santa/file_access_rules.xml")
+CONFIG = ROOT / "santa.yaml"
 PREFS = str(safety.PREFS)
 PROFILE = ROOT / "santa.mobileconfig"
 SANTACTL = execution.SANTACTL
@@ -115,15 +116,35 @@ def watch_item(rule, seen):
     return {"Paths": paths, "Options": options, "Processes": processes}
 
 
-INTERVAL = "FileAccessPolicyUpdateIntervalSec"
+@dataclass(frozen=True)
+class FileAccessPolicy:
+    source: Path
+    deployed_path: Path
+    update_interval_sec: int
 
 
-def parse_config(source):
+def load_config(path=CONFIG, source_override=None):
+    data = yaml.load(path.read_text(encoding="utf-8"), Loader=PolicyLoader)
+    fields(data, {"file_access_policy"})
+    faa = data["file_access_policy"]
+    fields(faa, {"source", "deployed_path", "update_interval_sec"})
+    source = faa["source"]
+    destination = faa["deployed_path"]
+    interval = faa["update_interval_sec"]
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("file_access_policy.source must name a YAML file")
+    if (not isinstance(destination, str) or not destination.startswith("/")
+            or any(part in ("", ".", "..") for part in destination.split("/")[1:])):
+        raise ValueError("file_access_policy.deployed_path must be an absolute file path")
+    if type(interval) is not int or interval < 15:
+        raise ValueError("file_access_policy.update_interval_sec must be an integer of at least 15 seconds")
+    rules = source_override or path.parent / Path(source).expanduser()
+    return FileAccessPolicy(rules, Path(destination), interval)
+
+
+def policy(source):
     data = yaml.load(source, Loader=PolicyLoader)
-    fields(data, {"version", "rules"}, {INTERVAL})
-    interval = data.get(INTERVAL)
-    if INTERVAL in data and (type(interval) is not int or interval < 15):
-        raise ValueError(f"{INTERVAL} must be an integer of at least 15 seconds")
+    fields(data, {"version", "rules"})
     if not isinstance(data["version"], str) or not data["version"].strip():
         raise ValueError("version must be a nonempty string")
     if not isinstance(data["rules"], dict) or not data["rules"]:
@@ -139,23 +160,18 @@ def parse_config(source):
             raise ValueError(f"{name}: {exc}") from exc
     result = {"Version": data["version"], "WatchItems": items}
     safety.require_safe(safety.faa_issues(result))
-    return result, interval
+    return result
 
 
-def policy(source):
-    return parse_config(source)[0]
-
-
-def checked_profile(interval=None):
+def checked_profile(config):
     profile = safety.load_plist(PROFILE)
     profile.setdefault("PayloadVersion", 1)
     payload = safety.profile_payload(profile)
-    if interval is not None:
-        payload.pop(INTERVAL, None)  # CheckedDict rejects duplicate keys during parsing.
-        payload[INTERVAL] = interval
+    if "FileAccessPolicy" in payload:
+        raise ValueError(f"{PROFILE} embeds FileAccessPolicy, which overrides the external policy")
+    payload.update(FileAccessPolicyPlist=str(config.deployed_path),
+                   FileAccessPolicyUpdateIntervalSec=config.update_interval_sec)
     safety.require_safe(safety.config_issues(payload))
-    if "FileAccessPolicy" in payload or payload.get("FileAccessPolicyPlist") != str(DEST):
-        raise ValueError(f"{PROFILE} must use a separate FileAccessPolicyPlist at {DEST}")
     return profile
 
 
@@ -168,8 +184,8 @@ def write_plist(result, output):
 
 
 def check_import(config, dry_run):
-    _, interval = parse_config(config.read_text(encoding="utf-8"))
-    checked_profile(interval)
+    policy(config.source.read_text(encoding="utf-8"))
+    checked_profile(config)
     safety.require_safe(safety.faa_issues(safety.load_plist(STAGED)))
     if not dry_run:
         safety.require_safe(safety.config_issues(safety.load_plist(PREFS), installed=True))
@@ -180,8 +196,8 @@ def check_execution(rows):
 
 
 def stage(config, generate_profile=False):
-    result, interval = parse_config(config.read_text(encoding="utf-8"))
-    profile = checked_profile(interval)
+    result = policy(config.source.read_text(encoding="utf-8"))
+    profile = checked_profile(config)
     write_plist(result, STAGED)
     if generate_profile:
         output = ROOT / "generated.mobileconfig"
@@ -190,20 +206,23 @@ def stage(config, generate_profile=False):
     print(f"Lint passed. Staged {len(result['WatchItems'])} rules in {STAGED}")
 
 
-def install():
+def install(config):
+    destination = config.deployed_path
     path = subprocess.check_output(
         ["/usr/bin/defaults", "read", PREFS, "FileAccessPolicyPlist"], text=True
     ).strip()
-    if path != str(DEST):
-        raise ValueError(f"managed FileAccessPolicyPlist is {path!r}, expected {DEST}")
+    if path != str(destination):
+        raise ValueError(f"managed FileAccessPolicyPlist is {path!r}, expected {destination}")
+    if destination.is_dir() or destination.is_symlink():
+        raise ValueError(f"expected a regular file destination: {destination}")
     managed = safety.load_plist(PREFS)
     if "FileAccessPolicy" in managed:
         raise ValueError("managed FileAccessPolicy overrides the external plist")
     safety.require_safe(safety.config_issues(managed))
     safety.require_safe(safety.faa_issues(safety.load_plist(STAGED)))
     subprocess.run(["sudo", "/usr/bin/install", "-m", "644", "-o", "root", "-g", "wheel",
-                    STAGED, DEST], check=True)
-    print(f"Installed {DEST}")
+                    STAGED, destination], check=True)
+    print(f"Installed {destination}")
 
 
 def approve(paths, compiler, dry_run):
@@ -236,7 +255,8 @@ def approve(paths, compiler, dry_run):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=ROOT / "file_access_rules.yaml")
+    parser.add_argument("--santa-config", type=Path, default=CONFIG, help="profile settings (default: santa.yaml)")
+    parser.add_argument("--config", type=Path, help="override the FAA rules YAML source")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--doctor", action="store_true", help="check installed policies and core OS processes")
     actions.add_argument("--generate-profile", action="store_true", help="stage a checked generated.mobileconfig and FAA plist")
@@ -261,7 +281,7 @@ def main():
         if isinstance(data, dict):
             fields(data, {"rules"})
             data = data["rules"]
-        check_import(args.config, args.dry_run)
+        check_import(load_config(args.santa_config, args.config), args.dry_run)
         execution.import_rules(data, args.dry_run, args.from_export, check_existing=check_execution)
     elif args.info:
         execution.inspect(args.info)
@@ -270,9 +290,10 @@ def main():
     elif args.dry_run:
         parser.error("--dry-run requires --import, --approve or --compiler. Run without flags to stage only.")
     else:
-        stage(args.config, args.generate_profile)
+        config = load_config(args.santa_config, args.config)
+        stage(config, args.generate_profile)
         if args.install:
-            install()
+            install(config)
 
 
 if __name__ == "__main__":

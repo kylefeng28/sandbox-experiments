@@ -23,17 +23,39 @@ class SantaTests(unittest.TestCase):
         self.assertFalse(item["Options"]["AllowReadAccess"])
         self.assertEqual(item["Processes"], [{"PlatformBinary": True}, {"SigningID": "com.apple.ssh", "PlatformBinary": True}])
 
-    def test_interval(self):
-        for value in ["14", "-1", "true", "null", "'20'", "15.5"]:
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                santa.policy(f"{santa.INTERVAL}: {value}\n"+SAMPLE)
-        with tempfile.TemporaryDirectory() as folder, patch.object(santa,"ROOT",Path(folder)):
-            config = Path(folder) / "test.yaml"
-            config.write_text(f"{santa.INTERVAL}: 42\n"+SAMPLE)
-            with patch.object(santa,"STAGED",Path(folder)/"faa.xml"):
-                santa.stage(config, generate_profile=True)
-            profile = plistlib.loads((Path(folder)/"generated.mobileconfig").read_bytes())
-            self.assertEqual(santa.safety.profile_payload(profile)[santa.INTERVAL],42)
+    def test_profile_settings(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(santa, "ROOT", Path(folder)):
+            root = Path(folder)
+            config = root / "custom.yaml"
+            config.write_text("""file_access_policy:
+  source: alternate.yaml
+  deployed_path: /Library/Santa/custom.plist
+  update_interval_sec: 42
+""")
+            (root / "alternate.yaml").write_text(SAMPLE)
+            with patch.object(santa, "STAGED", root / "faa.xml"):
+                santa.stage(santa.load_config(config), generate_profile=True)
+                self.assertEqual(plistlib.loads(santa.STAGED.read_bytes()), santa.policy(SAMPLE))
+            profile = plistlib.loads((root / "generated.mobileconfig").read_bytes())
+            payload = santa.safety.profile_payload(profile)
+            self.assertEqual(payload["FileAccessPolicyPlist"], "/Library/Santa/custom.plist")
+            self.assertEqual(payload["FileAccessPolicyUpdateIntervalSec"], 42)
+
+    def test_invalid_profile_settings(self):
+        with self.assertRaises(ValueError):
+            santa.policy("FileAccessPolicyUpdateIntervalSec: 15\n" + SAMPLE)
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "custom.yaml"
+            for interval, path in [("14", "/ok"), ("true", "/ok"), ("null", "/ok"),
+                                   ("'20'", "/ok"), ("15.5", "/ok"), ("15", "relative"),
+                                   ("15", "/etc/../bad"), ("15", "/etc/")]:
+                config.write_text(f"""file_access_policy:
+  source: rules.yaml
+  deployed_path: {path}
+  update_interval_sec: {interval}
+""")
+                with self.subTest(interval=interval, path=path), self.assertRaises(ValueError):
+                    santa.load_config(config)
 
     def test_bad_input(self):
         for bad in ["mode: typo", "mode: audit\n    mode: enforce", "mod: audit",
@@ -45,7 +67,7 @@ class SantaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "test.xml"
             with patch.object(santa, "STAGED", output):
-                santa.stage(santa.ROOT / "file_access_rules.yaml")
+                santa.stage(santa.load_config())
                 before = output.read_bytes()
                 items = plistlib.loads(before)["WatchItems"]
                 self.assertTrue(items["ChromeCookies"]["Paths"][0]["IsPrefix"])
@@ -62,21 +84,22 @@ class SantaTests(unittest.TestCase):
                     patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "plutil")),
                     self.assertRaises(subprocess.CalledProcessError),
                 ):
-                    santa.stage(config)
+                    santa.stage(santa.load_config(source_override=config))
                 self.assertEqual(before, output.read_bytes())
 
     @patch("safety.load_plist", side_effect=[{}, santa.policy(SAMPLE)])
     @patch("subprocess.run")
     @patch("subprocess.check_output")
     def test_install(self, read, run, load):
-        read.return_value = "/wrong/path"
+        config = santa.FileAccessPolicy(Path("rules.yaml"), Path("/etc/santa/other.xml"), 30)
+        read.return_value = "/etc/santa/file_access_rules.xml"
         with self.assertRaises(ValueError):
-            santa.install()
+            santa.install(config)
         run.assert_not_called()
-        read.return_value = "/etc/santa/file_access_rules.xml\n"
-        santa.install()
+        read.return_value = "/etc/santa/other.xml\n"
+        santa.install(config)
         run.assert_called_once_with(["sudo", "/usr/bin/install", "-m", "644", "-o", "root",
-                                     "-g", "wheel", santa.STAGED, santa.DEST], check=True)
+                                     "-g", "wheel", santa.STAGED, config.deployed_path], check=True)
 
     @patch("subprocess.run")
     @patch("subprocess.check_output")

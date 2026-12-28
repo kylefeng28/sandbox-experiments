@@ -5,9 +5,29 @@
 3. Run `./santa.py --install` to regenerate, verify the managed preference and install with sudo as `root:wheel`, mode `0644`. The destination directory `/etc/santa` must exist.
 4. Check `santactl status` after Santa refreshes. Check that Santa has Full Disk Access if the daemon is unreachable.
 
-Device Management handles `santa.mobileconfig` separately. Its Santa payload must point
-`FileAccessPolicyPlist` at `/etc/santa/file_access_rules.xml`. The tool leaves the profile intact.
-Use `--config other.yaml` to stage a different complete policy at the same local path.
+## Device profile settings
+
+Edit `santa.yaml` to choose the FAA source and configure the Santa device profile.
+
+```yaml
+file_access_policy:
+  source: file_access_rules.yaml
+  deployed_path: /etc/santa/file_access_rules.xml
+  update_interval_sec: 15
+```
+
+The source is relative to `santa.yaml` or absolute. The generated profile uses
+`deployed_path` for `FileAccessPolicyPlist` and `update_interval_sec` for
+`FileAccessPolicyUpdateIntervalSec`. Use an absolute destination and an integer
+interval of at least 15 seconds.
+
+Run `./santa.py --generate-profile` to stage both files. Deploy `generated.mobileconfig`
+through Device Management when the path or interval changes. The original
+`santa.mobileconfig` remains the template. Run `./santa.py --install` to install only
+the FAA plist after the managed path matches the configured destination.
+
+Use `--santa-config other.yaml` for a different profile configuration or
+`--config rules.yaml` to override just the FAA source for one run.
 
 ## Doctor and startup safeguards
 
@@ -45,13 +65,7 @@ See [Santa configuration precedence](https://northpole.dev/configuration/keys/) 
 
 ## File rules
 
-Set the top-level `FileAccessPolicyUpdateIntervalSec: 15` in `file_access_rules.yaml` to
-control how often Santa reloads FAA rules and reevaluates globs. Use an integer of at
-least 15 seconds. Omit it to keep the template setting. Run `./santa.py --generate-profile`
-and deploy `generated.mobileconfig` through Device Management to change this setting.
-Installing the FAA file alone leaves the managed interval unchanged.
-
-Both example rules explicitly enforce selective access. Chrome cookies permit Chrome
+The FAA source contains only `version` and `rules`. Both example rules explicitly enforce selective access. Chrome cookies permit Chrome
 and Spotlight's mds and mdworker_shared. SSH keys permit ssh, ssh-keygen, ssh-add,
 Vim and Homebrew Neovim. Editors and their plugins retain access. The Neovim build
 is ad-hoc signed, so it uses a path and needs regeneration after Homebrew upgrades.

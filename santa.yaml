@@ -1,0 +1,4 @@
+file_access_policy:
+  source: file_access_rules.yaml
+  deployed_path: /etc/santa/file_access_rules.xml
+  update_interval_sec: 15
