@@ -1,18 +1,26 @@
-version: v0.3
+version: v0.4
+FileAccessPolicyUpdateIntervalSec: 15
 rules:
   ChromeCookies:
-    audit_only: true
+    platform_binary: false
+    audit_only: false
     paths:
       - prefix: /Users/*/Library/Application Support/Google/Chrome/*/Cookies
     allow:
       - signing_id: EQHXZ8M8AV:com.google.Chrome*
+      - signing_id: platform:com.apple.mdworker_shared
+      - signing_id: platform:com.apple.mds
 
   SSHKeys:
-    audit_only: true  # Set false only after reviewing audit events.
+    platform_binary: false
+    audit_only: false  # Set false only after reviewing audit events.
     parent_directory_protection: audit
     paths:
       - /Users/*/.ssh/id_*
     allow:
-      - /usr/bin/ssh
-      - /usr/bin/vim
+      - signing_id: platform:com.apple.ssh
+      - signing_id: platform:com.apple.ssh-keygen
+      - signing_id: platform:com.apple.ssh-add
+      - signing_id: platform:com.apple.vim
+      # Homebrew Neovim is ad-hoc signed.
       - /opt/homebrew/bin/nvim

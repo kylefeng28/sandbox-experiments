@@ -122,6 +122,26 @@ def sensitive(path, prefix):
     return False
 
 
+def user_paths(paths):
+    """Only allow narrower scopes inside user homes, without expanding globs."""
+    if not isinstance(paths, list) or not paths:
+        return False
+    for entry in paths:
+        path = entry.get("Path") if isinstance(entry, dict) else entry
+        if not isinstance(path, str) or not path.startswith("/Users/"):
+            return False
+        parts = path.removesuffix("/").split("/")[2:]
+        if (
+            len(parts) < 2
+            or "\\" in path
+            or "**" in path
+            or any(part in ("", ".", "..") for part in parts)
+            or sensitive(path, False)
+        ):
+            return False
+    return True
+
+
 def faa_issues(policy):
     if (
         not isinstance(policy, dict)
@@ -148,7 +168,12 @@ def faa_issues(policy):
             continue
         mode = "audit" if audit else "ENFORCED"
         if kind == "PathsWithAllowedProcesses":
-            if not any(
+            selective = (
+                user_paths(paths)
+                and processes
+                and all(p and "PlatformBinary" not in p for p in processes)
+            )
+            if not selective and not any(
                 len(p) == 1 and p.get("PlatformBinary") is True for p in processes
             ):
                 yield f"{name} ({mode}): missing standalone PlatformBinary=true exception"

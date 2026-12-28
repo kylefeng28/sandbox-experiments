@@ -45,12 +45,23 @@ See [Santa configuration precedence](https://northpole.dev/configuration/keys/) 
 
 ## File rules
 
+Set the top-level `FileAccessPolicyUpdateIntervalSec: 15` in `file_access_rules.yaml` to
+control how often Santa reloads FAA rules and reevaluates globs. Use an integer of at
+least 15 seconds. Omit it to keep the template setting. Run `./santa.py --generate-profile`
+and deploy `generated.mobileconfig` through Device Management to change this setting.
+Installing the FAA file alone leaves the managed interval unchanged.
+
+Both example rules explicitly enforce selective access. Chrome cookies permit Chrome
+and Spotlight's mds and mdworker_shared. SSH keys permit ssh, ssh-keygen, ssh-add,
+Vim and Homebrew Neovim. Editors and their plugins retain access. The Neovim build
+is ad-hoc signed, so it uses a path and needs regeneration after Homebrew upgrades.
+
 - Each rule requires `paths` and `allow`. Omit `audit_only` or set it to `true` to log violations. Only opt into enforcement with `audit_only: false` after reviewing events. Legacy `mode: audit` and `mode: enforce` are supported separately.
-- Each generated allowlist includes a standalone `PlatformBinary: true`. **All Apple platform binaries**, including command-line tools, can access matching files subject to ordinary OS controls. These rules cannot isolate cookies or SSH keys from tools such as Apple's cat. The importer never adds this entry to deny lists, where it would have the opposite effect.
+- By default, `platform_binary: true` exempts all Apple platform processes. Set `platform_binary: false` only when **every** path is inside a user home under `/Users/`. This omits the `PlatformBinary` key entirely. List individual Apple tools with `signing_id: platform:com.apple.ssh`. Doctor accepts a nonempty selective allowlist in those scopes.
 - Enforcement is refused for system roots, broad home scopes and top-level globs. For permitted scopes, enforcement restricts both reads and writes by default. Set `allow_read_access: true` to limit only writes.
 - A plain path matches the specified file or glob. Use `- prefix: /absolute/path/` for a directory tree. Use `~/` for your own home or `/Users/*/` for all users. Santa periodically expands globs, so newly created files can take time to match.
 - Each allow entry is an executable path or a mapping like `{signing_id: "platform:com.apple.ssh"}`. Run `santactl fileinfo --key 'Signing ID' /path/to/App.app` to find a signed app's identity. Reinstall after Homebrew upgrades because the generator resolves symlinks such as nvim to versioned paths.
-- The supplied policy excludes Spotlight from Chrome cookies. SSH protection includes public keys matching `id_*` and can block tools like ssh-add, ssh-keygen and Git's SSH implementations. Allowed editors and their plugins can access keys. Parent directory enforcement can also block moves of containing folders.
+- The supplied policy excludes processes from accessing Chrome cookies except Chrome itself and Spotlight. SSH protection includes `id_*` and allows tools like ssh-add, ssh-keygen and Git's SSH implementations. Parent directory enforcement can also block moves of containing folders.
 
 See [Santa file access behavior](https://northpole.dev/features/faa/) and [policy examples](https://northpole.dev/cookbook/faa/).
 

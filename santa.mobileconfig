@@ -18,7 +18,8 @@
   <array>
     <dict>
       <key>ClientMode</key>
-      <integer>3</integer>
+      <!-- 1: monitor, 3: standalone. do not use 2 which is lockdown -->
+      <integer>1</integer>
       <key>Telemetry</key>
       <array>
         <string>Everything</string>
@@ -39,6 +40,12 @@
 
       <key>FileAccessPolicyPlist</key>
       <string>/etc/santa/file_access_rules.xml</string>
+
+      <key>FileAccessPolicyUpdateIntervalSec</key>
+      <integer>15</integer>
+      <!--
+      <integer>600</integer>
+      -->
 
       <!--
 			<key>SyncBaseURL</key>

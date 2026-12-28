@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Version</key>
-	<string>v0.3</string>
+	<string>v0.4</string>
 	<key>WatchItems</key>
 	<dict>
 		<key>ChromeCookies</key>
@@ -22,21 +22,25 @@
 				<key>AllowReadAccess</key>
 				<false/>
 				<key>AuditOnly</key>
-				<true/>
+				<false/>
 				<key>RuleType</key>
 				<string>PathsWithAllowedProcesses</string>
 			</dict>
 			<key>Processes</key>
 			<array>
 				<dict>
-					<key>PlatformBinary</key>
-					<true/>
-				</dict>
-				<dict>
 					<key>SigningID</key>
 					<string>com.google.Chrome*</string>
 					<key>TeamID</key>
 					<string>EQHXZ8M8AV</string>
+				</dict>
+				<dict>
+					<key>SigningID</key>
+					<string>platform:com.apple.mdworker_shared</string>
+				</dict>
+				<dict>
+					<key>SigningID</key>
+					<string>platform:com.apple.mds</string>
 				</dict>
 			</array>
 		</dict>
@@ -56,7 +60,7 @@
 				<key>AllowReadAccess</key>
 				<false/>
 				<key>AuditOnly</key>
-				<true/>
+				<false/>
 				<key>RuleType</key>
 				<string>PathsWithAllowedProcesses</string>
 				<key>ParentDirectoryProtection</key>
@@ -65,16 +69,20 @@
 			<key>Processes</key>
 			<array>
 				<dict>
-					<key>PlatformBinary</key>
-					<true/>
+					<key>SigningID</key>
+					<string>platform:com.apple.ssh</string>
 				</dict>
 				<dict>
-					<key>BinaryPath</key>
-					<string>/usr/bin/ssh</string>
+					<key>SigningID</key>
+					<string>platform:com.apple.ssh-keygen</string>
 				</dict>
 				<dict>
-					<key>BinaryPath</key>
-					<string>/usr/bin/vim</string>
+					<key>SigningID</key>
+					<string>platform:com.apple.ssh-add</string>
+				</dict>
+				<dict>
+					<key>SigningID</key>
+					<string>platform:com.apple.vim</string>
 				</dict>
 				<dict>
 					<key>BinaryPath</key>

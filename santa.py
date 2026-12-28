@@ -57,7 +57,7 @@ def absolute(value):
     return os.path.expanduser(value)
 
 
-def process(entry):
+def process(entry, *, platform_binary=True):
     if isinstance(entry, str):
         path = absolute(entry)
         if any(c in path for c in "*?["):
@@ -68,12 +68,17 @@ def process(entry):
     if not match:
         raise ValueError("use TEAMID:SigningID or platform:SigningID")
     team, signing = match.groups()
+    if team == "platform" and not platform_binary:
+        return {"SigningID": entry["signing_id"]}
     scope = {"PlatformBinary": True} if team == "platform" else {"TeamID": team}
     return {"SigningID": signing, **scope}
 
 
 def watch_item(rule, seen):
-    fields(rule, {"paths", "allow"}, {"mode", "audit_only", "allow_read_access", "parent_directory_protection"})
+    fields(rule, {"paths", "allow"}, {"mode", "audit_only", "allow_read_access", "parent_directory_protection", "platform_binary"})
+    platform_binary = rule.get("platform_binary", True)
+    if platform_binary is not True and platform_binary is not False:
+        raise ValueError("platform_binary must be true or false")
     if "mode" in rule and "audit_only" in rule:
         raise ValueError("choose either mode or audit_only")
     mode = rule.get("mode", "audit")
@@ -102,13 +107,23 @@ def watch_item(rule, seen):
             raise ValueError(f"duplicate or unsupported path: {path}")
         seen.add(path)
         paths.append({"Path": path, "IsPrefix": prefix})
-    return {"Paths": paths, "Options": options,
-            "Processes": [safety.PLATFORM.copy(), *(process(p) for p in entries(rule["allow"]))]}
+    if not platform_binary and not safety.user_paths(paths):
+        raise ValueError("platform_binary: false requires every path to be under /Users/<user>/")
+    processes = [process(p, platform_binary=platform_binary) for p in entries(rule["allow"])]
+    if platform_binary:
+        processes.insert(0, safety.PLATFORM.copy())
+    return {"Paths": paths, "Options": options, "Processes": processes}
 
 
-def policy(source):
+INTERVAL = "FileAccessPolicyUpdateIntervalSec"
+
+
+def parse_config(source):
     data = yaml.load(source, Loader=PolicyLoader)
-    fields(data, {"version", "rules"})
+    fields(data, {"version", "rules"}, {INTERVAL})
+    interval = data.get(INTERVAL)
+    if INTERVAL in data and (type(interval) is not int or interval < 15):
+        raise ValueError(f"{INTERVAL} must be an integer of at least 15 seconds")
     if not isinstance(data["version"], str) or not data["version"].strip():
         raise ValueError("version must be a nonempty string")
     if not isinstance(data["rules"], dict) or not data["rules"]:
@@ -124,13 +139,20 @@ def policy(source):
             raise ValueError(f"{name}: {exc}") from exc
     result = {"Version": data["version"], "WatchItems": items}
     safety.require_safe(safety.faa_issues(result))
-    return result
+    return result, interval
 
 
-def checked_profile():
+def policy(source):
+    return parse_config(source)[0]
+
+
+def checked_profile(interval=None):
     profile = safety.load_plist(PROFILE)
     profile.setdefault("PayloadVersion", 1)
     payload = safety.profile_payload(profile)
+    if interval is not None:
+        payload.pop(INTERVAL, None)  # CheckedDict rejects duplicate keys during parsing.
+        payload[INTERVAL] = interval
     safety.require_safe(safety.config_issues(payload))
     if "FileAccessPolicy" in payload or payload.get("FileAccessPolicyPlist") != str(DEST):
         raise ValueError(f"{PROFILE} must use a separate FileAccessPolicyPlist at {DEST}")
@@ -146,8 +168,8 @@ def write_plist(result, output):
 
 
 def check_import(config, dry_run):
-    checked_profile()
-    policy(config.read_text(encoding="utf-8"))
+    _, interval = parse_config(config.read_text(encoding="utf-8"))
+    checked_profile(interval)
     safety.require_safe(safety.faa_issues(safety.load_plist(STAGED)))
     if not dry_run:
         safety.require_safe(safety.config_issues(safety.load_plist(PREFS), installed=True))
@@ -158,8 +180,8 @@ def check_execution(rows):
 
 
 def stage(config, generate_profile=False):
-    profile = checked_profile()
-    result = policy(config.read_text(encoding="utf-8"))
+    result, interval = parse_config(config.read_text(encoding="utf-8"))
+    profile = checked_profile(interval)
     write_plist(result, STAGED)
     if generate_profile:
         output = ROOT / "generated.mobileconfig"

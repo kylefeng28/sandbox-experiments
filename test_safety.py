@@ -29,6 +29,29 @@ class SafetyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 santa.policy(SOURCE + setting)
 
+    def test_selective_user_rules(self):
+        source = SOURCE + "    platform_binary: false\n"
+        for path in ["/Users/*/.ssh/id_*", "/Users/alice/private/file"]:
+            policy = santa.policy(source.replace("/Users/*/.ssh/id_*", path))
+            self.assertNotIn(b"PlatformBinary", plistlib.dumps(policy))
+            self.assertFalse(list(safety.faa_issues(policy)))
+            policy["WatchItems"]["Keys"]["Paths"].append({"Path": "/System"})
+            self.assertTrue(list(safety.faa_issues(policy)))
+        for path in [
+            "/Users",
+            "/Users/*",
+            "/UsersElse/*/file",
+            "/Users/alice/../../System",
+            "/Users/*/file, /Library",
+            "/System/x",
+            "/*/alice/file",
+            "/Users//x/y",
+        ]:
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                santa.policy(source.replace("/Users/*/.ssh/id_*", path))
+        with self.assertRaises(ValueError):
+            santa.policy(SOURCE + "    platform_binary: 'false'")
+
     def test_system_scopes(self):
         for path in (
             "/",
