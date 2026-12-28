@@ -7,6 +7,7 @@ import json
 import os
 import plistlib
 import secrets
+import stat
 import subprocess
 import sys
 import tomllib
@@ -14,7 +15,8 @@ import uuid
 from pathlib import Path
 
 DEFAULTS = {
-    "paths": {"read": [], "write": [], "deny": []},
+    "paths": {"read": [], "write": [], "deny": [], "list": [], "list_home": True},
+    "codex": {"copy_auth": False},
     "run": {"agent": "generic", "env": [], "build": True, "scope": ""},
     "ipc": {"private": True, "multiplexers": False, "connect": []},
     "network": {"mode": "outbound", "port": 8080},
@@ -45,7 +47,14 @@ def settings(files):
 
 AGENTS = {
     "generic": [],
-    "codex": ["codex", "--sandbox", "danger-full-access", "--ask-for-approval", "on-request"],
+    "codex": [
+        "codex",
+        "--no-daemon",
+        "--sandbox",
+        "danger-full-access",
+        "--ask-for-approval",
+        "on-request",
+    ],
     "claude": ["claude", "--settings", '{"sandbox":{"enabled":false}}'],
 }
 
@@ -155,6 +164,15 @@ def profile(config, root, state, tmp):
     deny = [absolute(v, root) for v in paths["deny"]]
     access = "file-read* file-test-existence file-map-executable process-exec"
     policy = BASE + network(config, tmp)
+    # A terminal inherited from the caller lacks the extension for a new sandbox PTY.
+    for tty in sorted({os.ttyname(fd) for fd in range(3) if os.isatty(fd)}):
+        policy += f"(allow file-read* file-write-data file-ioctl (literal {quote(tty)}))\n"
+    listing = [absolute(v, root) for v in paths["list"]]
+    if paths["list_home"]:
+        policy += rule("allow", "file-read-metadata file-test-existence", [Path.home()])
+        listing.extend(Path.home() / name for name in (".", ".config", "Library", ".local"))
+    for directory in listing:
+        policy += f"(allow file-read-data (require-all (vnode-type DIRECTORY) (literal {quote(directory)})))\n"
     for parent in sorted({p for path in read + write for p in path.parents}):
         policy += f"(allow file-read-metadata (literal {quote(parent)}))\n"
     policy += rule("allow", access, read + write)
@@ -171,10 +189,7 @@ def profile(config, root, state, tmp):
     return policy
 
 
-def environment(config, state, tmp):
-    run = config["run"]
-    names = "HOME PATH USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TERM TERM_PROGRAM COLORTERM NO_COLOR"
-    env = {k: os.environ[k] for k in names.split() + run["env"] if k in os.environ}
+def state_dirs(run):
     dirs = {
         "XDG_CACHE_HOME": "cache",
         "XDG_CONFIG_HOME": "config",
@@ -194,9 +209,18 @@ def environment(config, state, tmp):
             npm_config_cache="npm",
             BUN_INSTALL_CACHE_DIR="bun",
         )
-    for name, suffix in dirs.items():
+    return dirs
+
+
+def environment(config, state, tmp):
+    run = config["run"]
+    names = "HOME PATH USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TERM TERM_PROGRAM COLORTERM NO_COLOR"
+    env = {k: os.environ[k] for k in names.split() + run["env"] if k in os.environ}
+    for name, suffix in state_dirs(run).items():
         env[name] = str(state / suffix)
     env["TMPDIR"] = str(tmp) + "/"
+    if run["agent"] == "claude":
+        env["CLAUDE_CODE_TMPDIR"] = str(tmp)
     for name in (
         "TMUX",
         "TMUX_PANE",
@@ -215,6 +239,40 @@ def environment(config, state, tmp):
         for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
             env[key] = f"http://127.0.0.1:{config['network']['port']}"
     return env
+
+
+def prepare_state(config, state):
+    run = config["run"]
+    for directory in (state.parent, state, *(state / d for d in state_dirs(run).values())):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise ValueError(f"unsafe state directory: {directory}")
+        if directory == state.parent and info.st_mode & 0o077:
+            raise ValueError(f"state storage must be private (chmod 700): {directory}")
+    if run["agent"] == "codex" and config["codex"]["copy_auth"]:
+        seed_auth(state / "codex")
+
+
+def seed_auth(directory):
+    # State is agent-writable. Never follow a planted link or overwrite refreshed tokens.
+    destination = directory / "auth.json"
+    if destination.is_symlink():
+        raise ValueError(f"refusing auth symlink: {destination}")
+    if destination.is_file():
+        return
+    source = Path.home() / ".codex/auth.json"
+    with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError(f"expected a regular file: {source}")
+        data = stream.read()
+    parent = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with os.fdopen(os.open("auth.json", flags, 0o600, dir_fd=parent), "wb") as out:
+            out.write(data)
+    finally:
+        os.close(parent)
 
 
 def santa(options):
@@ -279,6 +337,9 @@ def main():
     parser.add_argument("-c", "--config", action="append", default=[])
     parser.add_argument("-w", "--workspace", type=Path, default=Path.cwd())
     parser.add_argument("-a", "--agent", choices=AGENTS)
+    parser.add_argument(
+        "--copy-codex-auth", action="store_true", help="seed missing Codex auth.json from ~/.codex"
+    )
     parser.add_argument("action", choices=["profile", "run", "santa", "mobileconfig"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -295,6 +356,10 @@ def main():
     agent = run["agent"] = args.agent or run["agent"]
     if agent not in AGENTS:
         parser.error("unknown agent")
+    if args.copy_codex_auth:
+        if agent != "codex":
+            parser.error("--copy-codex-auth requires the codex agent")
+        config["codex"]["copy_auth"] = True
     root = args.workspace.resolve(strict=True)
     home = Path.home()
     storage = home / ".agent-seatbelt"
@@ -326,10 +391,7 @@ def main():
     if not command or command[0].startswith("-"):
         parser.error("run requires a command or --agent")
     env = environment(config, state, tmp)
-    for directory in (storage, state):
-        directory.mkdir(mode=0o700, exist_ok=True)
-        if directory.is_symlink() or directory.stat().st_uid != os.getuid():
-            raise ValueError(f"unsafe state directory: {directory}")
+    prepare_state(config, state)
     tmp.mkdir(mode=0o700)
     os.chdir(root)
     binary = "/usr/bin/sandbox-exec"

@@ -82,8 +82,60 @@ class Tests(unittest.TestCase):
                 self.assertEqual(argv[-1], "a b")
                 self.assertNotIn("SECRET", env)
                 tmp = Path(env["TMPDIR"])
+                self.addCleanup(tmp.rmdir)
                 self.assertTrue(tmp.is_dir())
-                tmp.rmdir()
+                for key in ("XDG_CACHE_HOME", "XDG_CONFIG_HOME", "CARGO_HOME", "UV_CACHE_DIR"):
+                    self.assertTrue(Path(env[key]).is_dir())
+                if agent == "codex":
+                    self.assertIn("--no-daemon", argv)
+                    self.assertTrue(Path(env["CODEX_HOME"]).is_dir())
+                else:
+                    self.assertTrue(Path(env["CLAUDE_CONFIG_DIR"]).is_dir())
+                    self.assertEqual(Path(env["CLAUDE_CODE_TMPDIR"]), tmp)
+
+    def test_auth_opt_in(self):
+        config = belt["settings"]([])
+        config["run"]["agent"] = "codex"
+        state = self.home / "store/job"
+        source = self.home / ".codex/auth.json"
+        source.parent.mkdir()
+        source.write_bytes(b"fixture")
+        dest = state / "codex/auth.json"
+        belt["prepare_state"](config, state)
+        self.assertFalse(dest.exists())
+        config["codex"]["copy_auth"] = True
+        belt["prepare_state"](config, state)
+        self.assertEqual(dest.read_bytes(), b"fixture")
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+        dest.write_bytes(b"refreshed")
+        belt["prepare_state"](config, state)
+        self.assertEqual(dest.read_bytes(), b"refreshed")
+        self.assertEqual(source.read_bytes(), b"fixture")
+
+    def test_unsafe_state(self):
+        config = belt["settings"]([])
+        config["run"]["agent"] = "codex"
+        config["codex"]["copy_auth"] = True
+        state = self.home / "store/job"
+        state.parent.mkdir(mode=0o700)
+        state.mkdir()
+        (state / "codex").symlink_to(self.root)
+        with self.assertRaisesRegex(ValueError, "unsafe state"):
+            belt["prepare_state"](config, state)
+        (self.root / "auth.json").symlink_to(self.home / "elsewhere")
+        with self.assertRaisesRegex(ValueError, "auth symlink"):
+            belt["seed_auth"](self.root)
+
+    def test_home_listing(self):
+        policy = self.cli("profile")
+        for name in [".", ".config", "Library", ".local"]:
+            self.assertIn(f'(vnode-type DIRECTORY) (literal "{self.home / name}")', policy)
+        self.assertNotIn(f'(literal "{self.home}/Documents")', policy)
+        file = self.home / "config"
+        file.write_text('paths.list_home=false\npaths.list=["~/tools"]')
+        policy = self.cli("-c", file, "profile")
+        self.assertNotIn(f'(subpath "{self.home}")', policy)
+        self.assertIn(f'(vnode-type DIRECTORY) (literal "{self.home}/tools")', policy)
 
     def test_ipc(self):
         config = belt["settings"](
