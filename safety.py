@@ -195,7 +195,13 @@ def faa_issues(policy):
                 ):
                     yield f"{name} ({mode}): {kind} restricts possible platform processes"
                     break
-            if not audit:
+            # An explicit empty path denylist restricts no processes.
+            unrestricted = (
+                kind == "PathsWithDeniedProcesses"
+                and item.get("Processes") == []
+                and "ProcessesWithOptions" not in item
+            )
+            if not audit and not unrestricted:
                 yield f"{name}: enforced {kind} cannot guarantee a platform exemption"
         else:
             yield f"{name}: unknown FAA RuleType {kind!r}"

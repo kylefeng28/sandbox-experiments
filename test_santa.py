@@ -106,10 +106,25 @@ execution_rules:
                 before = output.read_bytes()
                 items = plistlib.loads(before)["WatchItems"]
                 self.assertTrue(items["ChromeCookies"]["Paths"][0]["IsPrefix"])
-                self.assertFalse(items["SSHKeys"]["Options"]["AuditOnly"])
+                self.assertFalse(items["ProtectSSH"]["Options"]["AuditOnly"])
                 self.assertNotIn(b"PlatformBinary", before)
                 self.assertNotIn(b"FileAccessPolicyUpdateIntervalSec", before)
-                for rule, tools in [("SSHKeys", ["ssh", "ssh-add", "ssh-keygen"]),
+                protected = items["ProtectSSH"]
+                self.assertEqual(protected["Paths"], [{"Path": "/Users/*/.ssh/", "IsPrefix": True}])
+                self.assertEqual(protected["Options"]["RuleType"], "PathsWithAllowedProcesses")
+                self.assertFalse(protected["Options"]["AllowReadAccess"])
+                self.assertEqual(len(protected["Processes"]), 3)
+                self.assertIn({"TeamID": "59GAB85EFG", "SigningID": "com.apple.git"}, protected["Processes"])
+                exception = items["AllowSSHPubKeys"]
+                self.assertEqual(exception["Paths"], [
+                    {"Path": "/Users/*/.ssh/*.pub", "IsPrefix": False},
+                    {"Path": "/Users/*/.ssh/config", "IsPrefix": False},
+                ])
+                self.assertEqual(exception["Options"], {
+                    "RuleType": "PathsWithDeniedProcesses", "AuditOnly": False, "AllowReadAccess": True,
+                })
+                self.assertEqual(exception["Processes"], [])
+                for rule, tools in [("ProtectSSH", ["ssh", "ssh-agent"]),
                                     ("ChromeCookies", ["mdworker_shared", "mds"])]:
                     for tool in tools:
                         self.assertIn({"SigningID": f"platform:com.apple.{tool}"}, items[rule]["Processes"])

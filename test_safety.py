@@ -52,6 +52,28 @@ class SafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             santa.policy(SOURCE + "    platform_binary: 'false'")
 
+    def test_deny_lists(self):
+        base = SOURCE.split("    allow:")[0]
+        deny = "deny: [{signing_id: ABC1234567:org.example.app}]"
+        for bad in ["", "allow: []", "deny:", "deny: false", "deny: /tmp/app",
+                    "allow: [/tmp/app]\n    deny: []", "deny: []\n    platform_binary: true",
+                    "deny: [/usr/bin/ssh]", deny + "\n    audit_only: false"]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                santa.policy(base + "    " + bad)
+        item = santa.policy(base + "    " + deny)["WatchItems"]["Keys"]
+        self.assertTrue(item["Options"]["AuditOnly"])
+        self.assertEqual(item["Processes"], [{"TeamID": "ABC1234567", "SigningID": "org.example.app"}])
+
+    def test_empty_deny_exception_requires_explicit_empty_processes(self):
+        source = SOURCE.replace("allow: [/usr/bin/ssh]", "deny: []") + "    audit_only: false\n"
+        policy = santa.policy(source)
+        self.assertFalse(list(safety.faa_issues(policy)))
+        item = policy["WatchItems"]["Keys"]
+        item["ProcessesWithOptions"] = [{"PlatformBinary": True}]
+        self.assertTrue(list(safety.faa_issues(policy)))
+        del item["ProcessesWithOptions"], item["Processes"]
+        self.assertTrue(list(safety.faa_issues(policy)))
+
     def test_system_scopes(self):
         for path in (
             "/",

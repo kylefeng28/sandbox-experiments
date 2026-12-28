@@ -68,18 +68,54 @@ See [Santa configuration precedence](https://northpole.dev/configuration/keys/) 
 
 ## File rules
 
-The FAA source contains only `version` and `rules`. Both example rules explicitly enforce selective access. Chrome cookies permit Chrome
-and Spotlight's mds and mdworker_shared. SSH keys permit ssh, ssh-keygen, ssh-add,
-Vim and Homebrew Neovim. Editors and their plugins retain access. The Neovim build
-is ad-hoc signed, so it uses a path and needs regeneration after Homebrew upgrades.
+Each rule in `file_access_rules.yaml` needs `paths` and exactly one process list.
+Use a nonempty `allow` to restrict access to approved processes. Use `deny: []`
+for an unrestricted exception. Nonempty deny lists are supported only in audit
+mode and still pass through the platform safety checks. Only `allow` rules accept
+`platform_binary`.
 
-- Each rule requires `paths` and `allow`. Omit `audit_only` or set it to `true` to log violations. Only opt into enforcement with `audit_only: false` after reviewing events. Legacy `mode: audit` and `mode: enforce` are supported separately.
+```yaml
+version: v0.5
+rules:
+  ProtectSSH:
+    platform_binary: false
+    audit_only: false
+    parent_directory_protection: audit
+    paths:
+      - prefix: /Users/*/.ssh/
+    allow:
+      - signing_id: platform:com.apple.ssh
+      - signing_id: platform:com.apple.ssh-agent
+      - signing_id: 59GAB85EFG:com.apple.git
+
+  AllowSSHPubKeys:
+    audit_only: false
+    allow_read_access: true
+    paths:
+      - /Users/*/.ssh/*.pub
+      - /Users/*/.ssh/config
+    deny: []  # All processes may read and write these files.
+```
+
+Santa applies the [longest matching path](https://northpole.dev/features/faa/).
+The directory prefix covers nested files. Only direct `*.pub` files and the exact
+`config` file get the exception. Newly created files may wait for a glob refresh.
+
+**The exception permits writes too.** Any process with filesystem permission can
+modify SSH config, including commands SSH runs. For public reads with restricted
+writes, replace `deny: []` with the same `platform_binary: false` and `allow` list
+as ProtectSSH, keeping `allow_read_access: true`.
+
+The sample uses Apple Command Line Tools Git. Other Git builds, editors,
+`ssh-add` and `ssh-keygen` have no general access to this directory. Add their
+verified identities to ProtectSSH if needed. The Chrome rule permits Chrome
+and Spotlight's mds and mdworker_shared.
+
+- Omit `audit_only` or set it to `true` to log violations. Only opt into enforcement with `audit_only: false` after reviewing events. Legacy `mode: audit` and `mode: enforce` are supported separately.
 - By default, `platform_binary: true` exempts all Apple platform processes. Set `platform_binary: false` only when **every** path is inside a user home under `/Users/`. This omits the `PlatformBinary` key entirely. List individual Apple tools with `signing_id: platform:com.apple.ssh`. Doctor accepts a nonempty selective allowlist in those scopes.
 - Enforcement is refused for system roots, broad home scopes and top-level globs. For permitted scopes, enforcement restricts both reads and writes by default. Set `allow_read_access: true` to limit only writes.
 - A plain path matches the specified file or glob. Use `- prefix: /absolute/path/` for a directory tree. Use `~/` for your own home or `/Users/*/` for all users. Santa periodically expands globs, so newly created files can take time to match.
-- Each allow entry is an executable path or a mapping like `{signing_id: "platform:com.apple.ssh"}`. Run `santactl fileinfo --key 'Signing ID' /path/to/App.app` to find a signed app's identity. Reinstall after Homebrew upgrades because the generator resolves symlinks such as nvim to versioned paths.
-- The supplied policy excludes processes from accessing Chrome cookies except Chrome itself and Spotlight. SSH protection includes `id_*` and allows tools like ssh-add, ssh-keygen and Git's SSH implementations. Parent directory enforcement can also block moves of containing folders.
-
+- Each process entry is an executable path or a mapping like `{signing_id: "platform:com.apple.ssh"}`. Run `santactl fileinfo --key 'Signing ID' /path/to/App.app` to find a signed app's identity. Reinstall after Homebrew upgrades because the generator resolves symlinks such as nvim to versioned paths.
 See [Santa file access behavior](https://northpole.dev/features/faa/) and [policy examples](https://northpole.dev/cookbook/faa/).
 
 ## Import execution rules

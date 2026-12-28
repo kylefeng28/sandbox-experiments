@@ -76,8 +76,13 @@ def process(entry, *, platform_binary=True):
 
 
 def watch_item(rule, seen):
-    fields(rule, {"paths", "allow"}, {"mode", "audit_only", "allow_read_access", "parent_directory_protection", "platform_binary"})
-    platform_binary = rule.get("platform_binary", True)
+    fields(rule, {"paths"}, {"allow", "deny", "mode", "audit_only", "allow_read_access", "parent_directory_protection", "platform_binary"})
+    if ("allow" in rule) == ("deny" in rule):
+        raise ValueError("specify exactly one of allow or deny")
+    denied = "deny" in rule
+    if denied and "platform_binary" in rule:
+        raise ValueError("platform_binary is only valid with allow")
+    platform_binary = rule.get("platform_binary", not denied)
     if platform_binary is not True and platform_binary is not False:
         raise ValueError("platform_binary must be true or false")
     if "mode" in rule and "audit_only" in rule:
@@ -90,7 +95,7 @@ def watch_item(rule, seen):
     if mode not in ("audit", "enforce") or not isinstance(read, bool):
         raise ValueError("use mode audit or enforce and a boolean allow_read_access")
     options = {"AllowReadAccess": read, "AuditOnly": audit,
-               "RuleType": "PathsWithAllowedProcesses"}
+               "RuleType": "PathsWithDeniedProcesses" if denied else "PathsWithAllowedProcesses"}
     if "parent_directory_protection" in rule:
         parent = rule["parent_directory_protection"]
         if parent not in ("audit", "enforce"):
@@ -108,9 +113,12 @@ def watch_item(rule, seen):
             raise ValueError(f"duplicate or unsupported path: {path}")
         seen.add(path)
         paths.append({"Path": path, "IsPrefix": prefix})
-    if not platform_binary and not safety.user_paths(paths):
+    if not denied and not platform_binary and not safety.user_paths(paths):
         raise ValueError("platform_binary: false requires every path to be under /Users/<user>/")
-    processes = [process(p, platform_binary=platform_binary) for p in entries(rule["allow"])]
+    subjects = rule["deny"] if denied else entries(rule["allow"])
+    if not isinstance(subjects, list):
+        raise ValueError("deny must be a list (use [] for an unrestricted exception)")
+    processes = [process(p, platform_binary=platform_binary) for p in subjects]
     if platform_binary:
         processes.insert(0, safety.PLATFORM.copy())
     return {"Paths": paths, "Options": options, "Processes": processes}

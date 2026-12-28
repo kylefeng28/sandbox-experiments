@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Version</key>
-	<string>v0.4</string>
+	<string>v0.5</string>
 	<key>WatchItems</key>
 	<dict>
 		<key>ChromeCookies</key>
@@ -44,15 +44,15 @@
 				</dict>
 			</array>
 		</dict>
-		<key>SSHKeys</key>
+		<key>ProtectSSH</key>
 		<dict>
 			<key>Paths</key>
 			<array>
 				<dict>
 					<key>Path</key>
-					<string>/Users/*/.ssh/id_*</string>
+					<string>/Users/*/.ssh/</string>
 					<key>IsPrefix</key>
-					<false/>
+					<true/>
 				</dict>
 			</array>
 			<key>Options</key>
@@ -74,21 +74,50 @@
 				</dict>
 				<dict>
 					<key>SigningID</key>
-					<string>platform:com.apple.ssh-keygen</string>
+					<string>platform:com.apple.ssh-agent</string>
 				</dict>
 				<dict>
 					<key>SigningID</key>
-					<string>platform:com.apple.ssh-add</string>
-				</dict>
-				<dict>
-					<key>SigningID</key>
-					<string>platform:com.apple.vim</string>
-				</dict>
-				<dict>
-					<key>BinaryPath</key>
-					<string>/opt/homebrew/Cellar/neovim/0.12.5/bin/nvim</string>
+					<string>com.apple.git</string>
+					<key>TeamID</key>
+					<string>59GAB85EFG</string>
 				</dict>
 			</array>
+		</dict>
+		<key>AllowSSHPubKeys</key>
+		<dict>
+			<key>Paths</key>
+			<array>
+				<dict>
+					<key>Path</key>
+					<string>/Users/*/.ssh/*.pub</string>
+					<key>IsPrefix</key>
+					<false/>
+				</dict>
+				<dict>
+					<key>Path</key>
+					<string>/Users/*/.ssh/config</string>
+					<key>IsPrefix</key>
+					<false/>
+				</dict>
+				<dict>
+					<key>Path</key>
+					<string>/Users/*/.ssh/known_hosts</string>
+					<key>IsPrefix</key>
+					<false/>
+				</dict>
+			</array>
+			<key>Options</key>
+			<dict>
+				<key>AllowReadAccess</key>
+				<true/>
+				<key>AuditOnly</key>
+				<false/>
+				<key>RuleType</key>
+				<string>PathsWithDeniedProcesses</string>
+			</dict>
+			<key>Processes</key>
+			<array/>
 		</dict>
 	</dict>
 </dict>

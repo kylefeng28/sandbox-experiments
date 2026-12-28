@@ -1,4 +1,4 @@
-version: v0.4
+version: v0.5
 rules:
   ChromeCookies:
     platform_binary: false
@@ -10,16 +10,22 @@ rules:
       - signing_id: platform:com.apple.mdworker_shared
       - signing_id: platform:com.apple.mds
 
-  SSHKeys:
+  ProtectSSH:
     platform_binary: false
-    audit_only: false  # Set false only after reviewing audit events.
+    audit_only: false
     parent_directory_protection: audit
     paths:
-      - /Users/*/.ssh/id_*
+      - prefix: /Users/*/.ssh/
     allow:
       - signing_id: platform:com.apple.ssh
-      - signing_id: platform:com.apple.ssh-keygen
-      - signing_id: platform:com.apple.ssh-add
-      - signing_id: platform:com.apple.vim
-      # Homebrew Neovim is ad-hoc signed.
-      - /opt/homebrew/bin/nvim
+      - signing_id: platform:com.apple.ssh-agent
+      - signing_id: 59GAB85EFG:com.apple.git
+
+  AllowSSHPubKeys:
+    audit_only: false
+    allow_read_access: true
+    paths:
+      - /Users/*/.ssh/*.pub
+      - /Users/*/.ssh/config
+      - /Users/*/.ssh/known_hosts
+    deny: []  # All processes may read and write these files.
