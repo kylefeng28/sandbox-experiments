@@ -1,0 +1,10 @@
+# Use --no-user-config to omit personal path grants too.
+[features]
+keychain = false
+git = false
+darwin_cache = false
+logging = false
+clipboard = false
+
+[paths]
+list_home = false

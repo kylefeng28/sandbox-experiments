@@ -15,6 +15,13 @@ import uuid
 from pathlib import Path
 
 DEFAULTS = {
+    "features": {
+        "keychain": True,
+        "git": True,
+        "darwin_cache": True,
+        "logging": True,
+        "clipboard": True,
+    },
     "paths": {"read": [], "write": [], "deny": [], "list": [], "list_home": True},
     "codex": {"copy_auth": False},
     "run": {"agent": "generic", "env": [], "build": True, "scope": ""},
@@ -103,12 +110,74 @@ BASE = r"""(version 1)
   (global-name "com.apple.system.opendirectoryd.libinfo")
   (global-name "com.apple.system.opendirectoryd.membership")
   (global-name "com.apple.bsd.dirhelper")
-  (global-name "com.apple.SecurityServer")
   (global-name "com.apple.trustd.agent")
   (global-name "com.apple.networkd")
   (global-name "com.apple.SystemConfiguration.DNSConfiguration")
   (global-name "com.apple.SystemConfiguration.configd"))
 """
+
+KEYCHAIN = """(allow mach-lookup
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.securityd.xpc")
+  (global-name "com.apple.CoreAuthentication.agent")
+  (global-name "com.apple.CoreAuthentication.agent.libxpc"))
+(allow ipc-posix-shm-read* ipc-posix-shm-write-create ipc-posix-shm-write-data
+  (ipc-posix-name "com.apple.AppleDatabaseChanged"))
+(allow file-read-metadata file-test-existence
+  (literal "/Library/Keychains")
+  (literal "/Library/Keychains/System.keychain")
+  (literal "/private/var/run/systemkeychaincheck.done"))
+(allow network-outbound (literal "/private/var/run/systemkeychaincheck.socket"))
+"""
+
+LOGGING = """(allow mach-lookup
+  (global-name "com.apple.logd")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.analyticsd")
+  (global-name "com.apple.analyticsd.messagetracer"))
+(allow network-outbound (literal "/private/var/run/syslog"))
+"""
+
+CLIPBOARD = """(allow mach-lookup (global-name "com.apple.pasteboard.1"))
+(allow mach-lookup mach-register (local-name "com.apple.CFPasteboardClient"))
+"""
+
+
+def mac_services(features):
+    policy = ""
+    if features["keychain"]:
+        uid = os.getuid()
+        messages = Path("/private/var/db/mds/messages")
+        if uid >= 500:
+            messages /= str(uid)
+        policy += KEYCHAIN
+        policy += f'(allow file-read* (literal "{messages}/se_SecurityMessages"))\n'
+    if features["logging"]:
+        policy += LOGGING
+    if features["clipboard"]:
+        policy += CLIPBOARD
+    if features["logging"] or features["keychain"]:
+        policy += '(allow mach-lookup (global-name "com.apple.system.notification_center"))\n'
+    return policy
+
+
+def darwin_dir(kind):
+    name = f"DARWIN_USER_{kind}_DIR"
+    value = subprocess.check_output(["/usr/bin/getconf", name], text=True).strip()
+    path = Path(value).resolve()
+    if not value or not path.is_relative_to("/private/var/folders") or path.name != kind[0]:
+        raise ValueError(f"unexpected {name}: {value!r}")
+    return path
+
+
+def nearest_git(root):
+    for folder in (root, *root.parents):
+        marker = folder / ".git"
+        if marker.is_symlink():
+            break
+        if marker.is_dir() or marker.is_file():
+            return marker
+    return None
 
 
 def quote(path):
@@ -163,11 +232,22 @@ def network(config, tmp):
 
 def profile(config, root, state, tmp):
     paths = config["paths"]
+    features = config["features"]
     read = [absolute(v, root) for v in SYSTEM + paths["read"]]
     write = [root, state, tmp] + [absolute(v, root) for v in paths["write"]]
     deny = [absolute(v, root) for v in paths["deny"]]
     access = "file-read* file-test-existence file-map-executable process-exec"
-    policy = BASE + network(config, tmp)
+    policy = BASE + network(config, tmp) + mac_services(features)
+    # Extra data directories don't need to become executable search paths.
+    data = []
+    if features["darwin_cache"]:
+        data.extend([darwin_dir("CACHE"), darwin_dir("TEMP")])
+    if features["git"]:
+        git = nearest_git(root)
+        if git and git.parent != root:
+            data.append(git)
+    else:
+        deny.append(root / ".git")
     # A terminal inherited from the caller lacks the extension for a new sandbox PTY.
     for tty in sorted({os.ttyname(fd) for fd in range(3) if os.isatty(fd)}):
         policy += f"(allow file-read* file-write-data file-ioctl (literal {quote(tty)}))\n"
@@ -177,18 +257,18 @@ def profile(config, root, state, tmp):
         listing.extend(Path.home() / name for name in (".", ".config", "Library", ".local"))
     for directory in listing:
         policy += f"(allow file-read-data (require-all (vnode-type DIRECTORY) (literal {quote(directory)})))\n"
-    for parent in sorted({p for path in read + write for p in path.parents}):
+    for parent in sorted({p for path in read + write + data for p in path.parents}):
         policy += f"(allow file-read-metadata (literal {quote(parent)}))\n"
+    policy += rule("allow", "file-read* file-test-existence file-write*", data)
     policy += rule("allow", access, read + write)
     policy += rule("allow", "file-write*", write)
     policy += rule("deny", "file-write*", read)
     policy += rule("deny", access + " file-write*", deny)
     if config["exec"]["no_tmp"]:
-        darwin = subprocess.check_output(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], text=True)
         policy += rule(
             "deny",
             "process-exec file-map-executable",
-            [tmp, Path("/private/tmp"), Path("/private/var/tmp"), Path(darwin.strip()).resolve()],
+            [tmp, Path("/private/tmp"), Path("/private/var/tmp"), darwin_dir("TEMP")],
         )
     return policy
 

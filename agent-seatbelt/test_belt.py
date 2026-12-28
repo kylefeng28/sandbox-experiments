@@ -60,12 +60,57 @@ class Tests(unittest.TestCase):
 
     def test_layers(self):
         file = self.home / "override"
-        file.write_text('network.mode="off"\nrun.scope="my-app"\nipc.private=false')
+        file.write_text(
+            'network.mode="off"\nrun.scope="my-app"\nipc.private=false\n'
+            "features.logging=false\nfeatures.keychain=false"
+        )
         config = belt["settings"]([CLI.parent / "examples/proxy.toml", file])
         policy = belt["profile"](config, self.root, self.home / "state", self.home / "tmp")
         self.assertNotIn("network-outbound", policy)
         self.assertNotIn("network-bind", policy)
         self.assertEqual(config["run"]["scope"], "my-app")
+
+    def test_mac_services(self):
+        defaults = self.cli("profile")
+        restricted = self.cli("-c", CLI.parent / "examples/restricted.toml", "profile")
+        for name in [
+            "com.apple.securityd.xpc",
+            "com.apple.CoreAuthentication.agent.libxpc",
+            "systemkeychaincheck.socket",
+            "com.apple.AppleDatabaseChanged",
+            "/Library/Keychains/System.keychain",
+            "se_SecurityMessages",
+            "com.apple.pasteboard.1",
+            "com.apple.CFPasteboardClient",
+            "com.apple.logd",
+            "com.apple.analyticsd.messagetracer",
+        ]:
+            self.assertIn(name, defaults)
+            self.assertNotIn(name, restricted)
+        self.assertNotIn('(subpath "/Library/Keychains")', defaults)
+        self.assertNotIn("(allow mach-register)", defaults)
+        for kind in ("CACHE", "TEMP"):
+            path = belt["darwin_dir"](kind)
+            self.assertIn(f'(subpath "{path}")', defaults)
+            self.assertNotIn(f'(subpath "{path.parent}")', defaults)
+            self.assertNotIn(f'(subpath "{path}")', restricted)
+
+    def test_git_discovery(self):
+        outer = self.home / ".git"
+        repo = self.root.parent / ".git"
+        outer.mkdir()
+        repo.mkdir()
+        nested = self.root / "src/lib"
+        nested.mkdir(parents=True)
+        policy = self.cli("-w", nested, "profile")
+        self.assertIn(f'(subpath "{repo}")', policy)
+        self.assertNotIn(f'(subpath "{outer}")', policy)
+        self.assertNotIn(f'(subpath "{repo.parent}")', policy)
+        policy = self.cli("-c", CLI.parent / "examples/restricted.toml", "profile")
+        self.assertNotIn(f'(subpath "{repo}")', policy)
+        self.assertIn('/.git"', policy.split("(deny file-read*")[-1])
+        (self.root / ".git").symlink_to(outer)
+        self.assertIsNone(belt["nearest_git"](nested))
 
     def test_launch(self):
         for agent, flag in [("codex", "on-request"), ("claude", "--settings")]:
