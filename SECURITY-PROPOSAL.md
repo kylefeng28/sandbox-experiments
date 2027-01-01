@@ -39,6 +39,8 @@ It can read the selected source snapshot, falsify test results, consume a bounde
 
 **Where the experiments fit** — `wxguard` catches accidental execution, `unpipe` explains installers, `sb` confines running code and Santa Linux checks execution trust. The proposed defaults above go beyond what these tools currently provide.
 
+[Permission tables](#permission-budgets-by-task) · [Linux recipes](LINUX-SANDBOXES.md) · [Real incidents](#what-real-incidents-tell-us-to-withhold) · [Design lessons](#design-lessons-beyond-browsers)
+
 [Browser precedents](#what-browsers-can-teach-the-shell) · [Threats and gaps](#what-to-defend-against) · [Workflow](#proposed-default-workflow) · [Agent approvals](#approval-without-command-fatigue) · [Platform plans](#how-to-build-this-on-each-platform) · [Rollout and tests](#rollout-and-proof)
 
 ## What browsers can teach the shell
@@ -81,6 +83,86 @@ There is an important limit to this analogy. A third-party script loaded directl
 [Android’s Storage Access Framework](https://developer.android.com/training/data-storage/shared/documents-files) lets a user select a document through a system picker. The application receives access to the selected item without needing broad storage permission. The user’s ordinary action expresses the scope of consent.
 
 Apply this to an IDE. Choose **Open for review** and the worker gets a read-only snapshot. Choose **Edit a copy** and it gets disposable writes. Choose **Apply selected changes** and the trusted editor imports only the reviewed patch. Opening a project never silently authorizes a repository-provided extension to read every sibling directory.
+
+## What real incidents tell us to withhold
+
+For each incident, imagine the first defensive layer already failed. The compromised code is running. Which *specific permission* does it need next? The incidents below are documented. The proposed limits are counterfactuals, not claims that a particular product would have stopped the entire attack.
+
+| Incident | Security lesson | What the attacker gained | Smallest useful intervention | What can still go wrong |
+|---|---|---|---|---|
+| [KeRanger in Transmission for Mac, 2016](https://unit42.paloaltonetworks.com/new-os-x-ransomware-keranger-infected-transmission-bittorrent-client-installer/) | **Even signed applications can deliver ransomware.** | A validly signed installer delivered ransomware that targeted files under /Users and /Volumes. The signing identity differed from previous releases. | Bind updates to the expected publisher. Let the download client write only to its own incomplete transfers and explicitly chosen destinations. Keep backup volumes inaccessible. | Files in a writable download folder can still be encrypted. The installer itself must also be confined. |
+| [ImageTragick, CVE-2016-3714](https://nvd.nist.gov/vuln/detail/CVE-2016-3714) | **Processing untrusted data deserves sandboxing.** | A crafted image could trigger command execution during processing. The victim only had to submit data to a vulnerable decoder. | Disable unnecessary [ImageMagick coders and delegates](https://imagemagick.org/security-policy/). Give each converter one input, one output, no shell execution, no network and a resource budget. | A compromised decoder can return false pixels, consume its budget or attack the next parser. Patch the decoder too. |
+| [Codecov Bash Uploader, 2021](https://about.codecov.io/security-update/) | **Environment variables expose ambient credentials.** | A modified uploader collected environment variables from CI jobs. | Give the uploader a completed coverage report and a single-use upload grant. Never inherit the build environment. | An allowed upload is already an exit path. The report itself can contain secrets or proprietary source. |
+| [Log4Shell, CVE-2021-44228](https://nvd.nist.gov/vuln/detail/CVE-2021-44228) | **Logging components should have restricted network access.** | Attacker-controlled log input could cause vulnerable systems to contact remote services and execute code under affected configurations. | Prevent the logging component from initiating arbitrary connections. Isolate the application from cloud metadata and administrative credentials. Upgrade the library. | Blocking one protocol cannot establish that the application is safe. Code running inside the service can still use its database permissions. |
+| [PyTorch nightly and torchtriton, 2022](https://pytorch.org/blog/compromised-nightly-dependency/) | **DNS can serve as a data exfiltration channel.** | A conflicting package from a public index ran a binary that collected home files, SSH data and environment values and sent data via DNS. | Bind private names to their intended index. Give the worker a clean home, no secret environment and no external DNS path. | A model or dataset visible to the worker can still be copied into output artifacts. Blocking HTTPS alone misses the observed channel. |
+| [OpenSSH agent forwarding, CVE-2023-38408](https://nvd.nist.gov/vuln/detail/CVE-2023-38408) | **Access to credential sockets is itself a privilege.** | Under affected conditions a hostile remote system could obtain local code execution through a forwarded agent. The private key file never needed to leave the laptop. | Update OpenSSH and omit the forwarded socket. Have the coordinator fetch the required private repository before starting the remote job. | A reachable signing service can still authorize unwanted actions even when the implementation is patched. |
+| [tj-actions/changed-files, CVE-2025-30066](https://github.com/advisories/GHSA-mrrh-fwg8-r2c3) | **Process memory and CI logs can expose secrets.** | A compromised action read secrets from the runner worker’s memory and printed them into workflow logs. | Compute changed paths in a job with no release secrets, no access to privileged runner memory and no reused worker. Treat logs as external output. | Output can still lie about which files changed. An independent trusted check must decide whether a sensitive review is required. |
+
+**Two pairs are worth comparing.** Codecov could use a legitimate upload path. The PyTorch incident used DNS. A network allowlist alone would miss the first, and an HTTP-only restriction would miss the second. Remove the secret from the worker first. Then limit the paths out.
+
+The OpenSSH and CI incidents illustrate the same problem beyond files. A useful test of “no credentials” must check sockets, process memory, inherited descriptors and service identities. A failed attempt to open a private key proves only one of these.
+
+## Design lessons beyond browsers
+
+### Give a component an object instead of a directory tree
+
+Consider an image thumbnailer. A small trusted process selects an input and creates an empty output. It hands the decoder two handles. The decoder has no reason to know either pathname or to list neighboring photographs.
+
+- **FreeBSD Capsicum** supports [capability mode and restricted descriptor rights](https://papers.freebsd.org/2010/rwatson-capsicum.files/rwatson-capsicum-paper.pdf). A worker can operate on deliberately retained descriptors after losing access to global namespaces. Close unrelated descriptors first. A directory descriptor with broad lookup rights is itself substantial authority.
+- **WebAssembly and WASI** let a host expose selected directories and operations through [Wasmtime’s context builder](https://docs.wasmtime.dev/api/wasmtime_wasi/struct.WasiCtxBuilder.html). A formatter plugin could receive source bytes and return edits. A host callback that runs arbitrary commands with the editor’s privileges would defeat the benefit.
+- **Desktop portals** offer a migration path for existing Linux applications. A [file chooser](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html) can arrange access to selected files. An application that already has a broad home mount gains little from also using a picker.
+
+### Give up privileges as work progresses
+
+[OpenBSD pledge](https://man.openbsd.org/pledge) limits classes of operations, while [unveil](https://man.openbsd.org/unveil) narrows the visible filesystem. A service can open its listener, load configuration and then permanently reduce what its request handlers can do. Apply the same idea to a dependency fetcher. Load trust metadata, drop configuration writes, fetch verified inputs and terminate before evaluation begins. For third-party programs that cannot be changed, use separate workers for the phases.
+
+[Apple XPC services](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingXPCServices.html) let a Mac app put a sensitive operation or risky parser in another process with its own sandbox. A useful updater service accepts a registered tool identifier and verified release. An updater that accepts any destination and arbitrary command line exports its own privileges to every caller. Authenticate both the caller and the requested operation.
+
+### Separate the kernel when the workload warrants it
+
+[Firecracker](https://firecracker-microvm.github.io/) uses lightweight virtual machines with a small device model for Linux workloads on KVM hosts. A CI provider can give a pull request a fresh guest kernel and discard its disk afterward. This costs more setup than starting a process but reduces exposure to host kernel interfaces. A host checkout shared read-write or a production identity delivered to the guest still defeats the relevant part of the design.
+
+### Borrow independent reconciliation from banking
+
+[Banking guidance on wire transfers](https://www.occ.gov/static/ots/bulletins/regulatory-bulletin/ots-rb-37-47.pdf#page=50) separates initiating, approving and independently checking transactions. A release system can use the same division of responsibility.
+
+1. A build worker proposes a package, digest and destination. It cannot publish.
+2. A separate authority approves those exact values under a release policy. High-impact changes can require another person.
+3. An independent observer reads the registry back and compares the published digest, version and destination with the approval record.
+
+Step three catches a class of failures that a successful CI log cannot reveal. The release service might have uploaded a different artifact, or a stolen credential might have authorized a second publication outside CI. Reconciliation detects these events after the fact. It needs a record the publisher cannot rewrite.
+
+## Permission budgets by task
+
+Start with a feature, then identify the least access that makes it work. These are proposed starting profiles for the named modes. Installed versions, plugins and desktop environments vary. Assume a read-only runtime, private temporary space, a clean environment and no inherited credentials. Anything beyond the row needs a deliberate grant. **Private** means dedicated to that task or application and trust level.
+
+### Desktop and development
+
+| Use case | Read | Write | Network, devices and delegated actions | Usually unnecessary |
+|---|---|---|---|---|
+| Neovim reviewing a patch | One file, runtime and terminal definitions | Scratch only | Terminal I/O | Plugins, project startup, host history, clipboard, network |
+| Neovim with a language server | Selected project snapshot, compiler, reviewed plugins and dependencies | Working copy, private index, undo and swap | Local editor-to-server pipe | Package updates, unrelated repositories, production environment |
+| tmux for a project | Shell, terminfo, minimal account information and selected workspace | Private server socket, PTYs, task scratch | Terminal and local client connections inside the task | Regular tmux server, agent forwarding, desktop bus |
+| Chrome reading public websites | Browser runtime, fonts, CA roots, dedicated profile | Profile, cache and selected downloads | Display, DNS and web traffic. GPU acceleration optional. | Personal folders, microphone, camera, password store for an anonymous session |
+| Browser video meeting | Meeting origin and its session | Private site state | Add audio output, microphone or camera when enabled, real-time media traffic, chosen screen surface only when sharing | Full desktop control, all files, other browser profiles |
+| Local image or PDF viewer | Selected document and required fonts | Private thumbnails and preferences | Display. Use a separate print request if needed. | Network, arbitrary helpers, writable source and sibling files |
+| Unknown command-line executable | Executable, loader, libraries and explicit sample input | Bounded disposable work and temp space | Captured output. Add procfs or individual devices only for demonstrated needs. | Host home, host process list, shell, package managers, network |
+
+### Automation, CI and production
+
+| Use case | Read | Write | External authority | Critical separation |
+|---|---|---|---|---|
+| Dependency fetcher | Validated package coordinates, pins and trust roots | Staging store | Specific registry requests via scoped identity | Cannot execute downloaded code or publish |
+| Build and unit tests | Snapshot, pinned tools and dependencies | Private outputs and test fixtures | None, or an isolated fixture network | Cannot write shared toolchains or release caches |
+| Coding agent using a hosted model | Approved subset of project and relevant diagnostics | Proposed edits | Controller sends selected context to the chosen model | Command worker receives no model key, messaging or deployment token |
+| Coverage uploader | One checked report | Temporary request state | Upload once to one project and revision | No runner environment, repository write permission or unrelated artifacts |
+| Production HTTP API | Runtime, nonsecret config and service-specific identity | Temporary state and structured logs | Listener and required database operations only | Migrations and administration use separate identities |
+| Backup writer | Selected data or snapshot | New backup objects | Append to dedicated destination | Restore, retention changes and deletion use independent credentials |
+| Release publisher | Approved artifact and provenance | Receipt | One package, version, digest and destination | Cannot run project hooks, rebuild or change approval policy |
+
+**How to tighten a profile.** Exercise startup, normal use, save, crash recovery and shutdown with synthetic data. For each denied access, identify the feature that fails. A failed probe for optional telemetry is rarely a reason to expand the profile. Add a positive test for the requested feature and a negative test for the adjacent resource, such as opening one selected file while its sibling remains unreadable. Repeat after updates.
+
+See [Linux sandbox recipes](LINUX-SANDBOXES.md) for working examples and limitations.
 
 ## Start with the actual defaults
 
