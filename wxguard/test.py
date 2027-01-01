@@ -1,3 +1,4 @@
+import ctypes
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
@@ -6,7 +7,8 @@ import plistlib
 import pty
 import select
 import shlex
-import sys
+import socket
+import struct
 import time
 import shutil
 import subprocess
@@ -126,7 +128,70 @@ os.execv("/bin/bash", ["bash", "-c", sys.argv[1]])
         self.assertIn(b"Allow? [y] once, [a] always, [N] deny", output)
         return (self.base / "result").read_bytes()
 
-    @unittest.skipUnless(sys.platform == "linux", "Linux abstract sockets")
+    def test_pipe_identity(self):
+        r, w = os.pipe()
+        try:
+            self.assertIsNotNone(guard.pipe_identity(r))
+            self.assertEqual(guard.pipe_identity(r), guard.pipe_identity(w))
+        finally:
+            os.close(r)
+            os.close(w)
+        fifo = self.base / "named-fifo"
+        os.mkfifo(fifo)
+        with os.fdopen(os.open(fifo, os.O_RDONLY | os.O_NONBLOCK), "rb") as f:
+            self.assertIsNone(guard.pipe_identity(f.fileno()))
+        left, right = socket.socketpair()
+        with left, right:
+            self.assertTrue(guard.verify_peer(left))
+
+    @patch.object(guard, "MAC", True)
+    @patch("ctypes.CDLL")
+    def test_darwin_pipe(self, library):
+        def info(pid, fd, flavor, buf, size):
+            self.assertEqual((pid, flavor, size), (os.getpid(), 6, 184))
+            struct.pack_into("=QQ", buf, 160, 12 + fd, 13 - fd)
+            return size
+
+        proc = library.return_value.proc_pidfdinfo
+        proc.side_effect = info
+        self.assertEqual(guard.pipe_identity(0), (12, 13))
+        self.assertEqual(guard.pipe_identity(1), (12, 13))
+        proc.side_effect = None
+        proc.return_value = 160
+        self.assertIsNone(guard.pipe_identity(0))
+        proc.return_value = 184
+        self.assertIsNone(guard.pipe_identity(0))
+        uid = os.geteuid()
+
+        def credentials(fd, user, group):
+            ctypes.cast(user, ctypes.POINTER(ctypes.c_uint32))[0] = uid
+            return 0
+
+        getpeer = library.return_value.getpeereid
+        getpeer.side_effect = credentials
+        self.assertTrue(guard.verify_peer(Mock()))
+        uid += 1
+        self.assertFalse(guard.verify_peer(Mock()))
+        getpeer.side_effect = None
+        getpeer.return_value = -1
+        self.assertFalse(guard.verify_peer(Mock()))
+
+    def test_socket_address(self):
+        with patch.dict(os.environ, TMPDIR="/" + "x" * 100):
+            path = guard.socket_address("pipe:[1]", "python3")
+            self.assertLess(len(os.fsencode(path)), 104)
+            self.assertTrue(path.startswith("/tmp/"))
+            self.assertNotEqual(path, guard.socket_address("pipe:[2]", "python3"))
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, TMPDIR=folder):
+            self.terminal(f"set -o pipefail; curl -s {self.url} | sh", b"n", 126)
+            self.assertFalse(os.listdir(folder))
+
+    def test_pipe_fallback(self):
+        with patch.dict(os.environ, TMPDIR="/dev/null"):
+            output = self.terminal(f"curl -s {self.url} | sh", [b"y", b"n"], 126)
+            self.assertEqual(output.count(b"Approval required"), 2)
+            self.assertNotIn(b"release and execute", output)
+
     def test_pipeline(self):
         command = f"set -o pipefail; curl -s {self.url} | sh"
         output = self.terminal(command, b"y")

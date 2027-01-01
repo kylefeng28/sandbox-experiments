@@ -33,8 +33,9 @@ APIs so imports and unrelated operations still work when an API is unavailable.
 | GUI | Zenity | osascript critical alert |
 | SSH / terminal | Foreground /dev/tty with canonical input and echo | Same |
 | Metadata | user.quarantine and user.xdg.origin.url | com.apple.quarantine and binary plist WhereFroms via libc |
-| Direct pipe identity | /proc/self/fd pipe inode | Target libproc proc_pidfdinfo with both endpoint handles |
-| Unix peer UID | SO_PEERCRED | Target getpeereid via libc |
+| Direct pipe identity | /proc/self/fd pipe inode | libproc proc_pidfdinfo with both endpoint handles |
+| Coordination | Filesystem AF_UNIX socket in a private TMPDIR subdirectory | Same |
+| Unix peer UID | SO_PEERCRED | getpeereid via libc |
 | Optional inbox enforcement | fapolicyd | Santa File Access Policy |
 
 Use separate release and execution checks if coordination is unavailable.

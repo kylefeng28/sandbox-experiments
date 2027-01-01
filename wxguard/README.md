@@ -16,8 +16,8 @@ system Python, the same trust stores and the same checks on script bytes.
 | SSH or headless approval | Foreground `/dev/tty`, 60-second timeout | Same |
 | Quarantine | `user.quarantine` via Python xattrs | `com.apple.quarantine` via libc |
 | Download origin | `user.xdg.origin.url` as UTF-8 | `com.apple.metadata:kMDItemWhereFroms` as a binary plist |
-| Direct anonymous pipe identity | procfs `/proc/self/fd/<fd>` | Separate checks until libproc `proc_pidfdinfo()` support lands |
-| Approval communication | Abstract Unix socket, peer UID via `SO_PEERCRED` | Separate checks until Unix socket and `getpeereid()` support lands |
+| Direct anonymous pipe identity | procfs `/proc/self/fd/<fd>` | Sorted endpoint handles via [libproc `proc_pidfdinfo()`](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info.h) |
+| Approval communication | Filesystem Unix socket, UID via `SO_PEERCRED` | Filesystem Unix socket, UID via [`getpeereid()`](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/getpeereid.3.html) |
 | Optional inbox enforcement | fapolicyd rules for execution and interpreter opens | Santa File Access Policy for listed processes |
 
 ## Try it in a disposable shell
@@ -320,24 +320,32 @@ On Linux, inspect either a named or redirected download with
 `getfattr -n user.xdg.origin.url -- ./demo.sh`. Pipes have no persistent
 download file to tag.
 
-### One approval for a direct Linux pipeline
+### One approval for a direct pipeline
 
 For `curl -fsSL URL | sh` or `wget -qO- URL | bash`, the download prompt
 names the interpreter and asks to **release and execute** the previewed
 bytes. Choose once to approve just this transfer. Always saves the existing
 inline/stream approval, which applies across interpreters.
 
-The interpreter advertises a Linux abstract Unix socket while reading
-code from an anonymous pipe. The address includes the user, installation,
-pipe identity from `/proc/self/fd` and interpreter. Both wrappers check the
-peer UID. The downloader waits up to 150 ms for discovery and sends the
+The interpreter creates a filesystem Unix socket in a fresh private directory
+under `$TMPDIR` (or `/tmp` if unset, relative or too long for the socket path).
+Both wrappers derive the address from the user, installation, anonymous pipe
+identity and interpreter. On Linux they read the pipe inode from procfs.
+On macOS they sort [the two handles Darwin reports for opposite pipe ends](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/sys_pipe.c).
+Both wrappers verify the peer's effective UID.
+
+The downloader waits up to 150 ms for discovery and sends the
 approved SHA-256 separately before writing stdout. At EOF the receiver
 checks the complete stream against that digest. The socket closes after
-one use. No temporary allowlist or process-group trust survives the pipe.
+one use and the interpreter removes its socket and directory. Abrupt termination
+can leave stale paths, which wxguard refuses to reuse. No temporary allowlist
+or process-group trust survives the pipe.
 This assumes cooperative same-user processes, like the rest of wxguard.
 
-On macOS, with an intermediate filter such as `cat`, or if discovery fails,
-release and execution remain separate decisions. Changed bytes get their
+An intermediate filter such as `cat`, different temporary directories, or a
+sandbox blocking pipe inspection, local sockets or peer checks can prevent
+coordination. Release and execution then remain separate decisions.
+Changed bytes get their
 own execution check. A listed HTTPS origin skips only the release check.
 A script taking piped data as input still needs its own script approval.
 

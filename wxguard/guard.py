@@ -1,5 +1,6 @@
 """Shared policy for the wxguard launchers. Run with Python -I -S."""
 import argparse
+from contextlib import ExitStack
 import ctypes
 import errno
 import fcntl
@@ -478,67 +479,110 @@ def download_args(name, args):
     return flags, url, output or "-", parts
 
 
-def pipe_address(fd):
-    # Linux anonymous pipes have a live kernel identity. Never key consent
-    # by process group, a named FIFO, or a time window around the download.
-    if sys.platform != "linux" or approval_disabled():
-        return None
+# Darwin sys/proc_info.h, 64-bit pipe_fdinfo. Only the handles are used.
+# proc_fileinfo (24), vinfo_stat (136), two uint64_t, status and padding.
+DARWIN_PIPE_INFO = struct.Struct("=24x136xQQi4x")
+PROC_PIDFDPIPEINFO = 6
+
+
+def pipe_identity(fd):
+    """Identify both ends of one live anonymous pipe, never a named FIFO."""
     try:
-        pipe = os.readlink(f"/proc/self/fd/{fd}")
-    except OSError:
-        return None
-    if re.fullmatch(r"pipe:\[\d+\]", pipe):
-        prefix = hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:24]
-        return f"\0wxguard.{os.geteuid()}.{prefix}.{pipe}."
+        if MAC:
+            proc = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidfdinfo
+            proc.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+            proc.restype = ctypes.c_int
+            buf = ctypes.create_string_buffer(DARWIN_PIPE_INFO.size)
+            if proc(os.getpid(), fd, PROC_PIDFDPIPEINFO, buf, len(buf)) != len(buf):
+                return None
+            local, remote, _ = DARWIN_PIPE_INFO.unpack(buf.raw)
+            if local and remote and local != remote:
+                return tuple(sorted((local, remote)))
+        elif sys.platform == "linux":
+            pipe = os.readlink(f"/proc/self/fd/{fd}")
+            if re.fullmatch(r"pipe:\[\d+\]", pipe):
+                return pipe
+    except (AttributeError, OSError):
+        pass
+    return None
 
 
-def same_user(peer):
-    credentials = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
-    return struct.unpack("iII", credentials)[1] == os.geteuid()
+def socket_address(pipe_id, runtime):
+    key = os.fsencode(ROOT) + b"\0" + str(pipe_id).encode("ascii")
+    folder = f"wxguard-{os.geteuid()}-{hashlib.sha256(key).hexdigest()[:24]}"
+    base = Path(os.getenv("TMPDIR") or "/tmp")
+    # Darwin sun_path has 104 bytes including the terminator. Make the
+    # fallback independent of which runtime the producer is probing.
+    if not base.is_absolute() or len(os.fsencode(base / folder)) + 2 + max(map(len, RUNTIMES)) > 104:
+        base = Path("/tmp")
+    return str(base / folder / runtime)
+
+
+def verify_peer(peer):
+    try:
+        if MAC:
+            getpeereid = ctypes.CDLL(None).getpeereid
+            getpeereid.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint32),
+                                   ctypes.POINTER(ctypes.c_uint32)]
+            getpeereid.restype = ctypes.c_int
+            uid, gid = ctypes.c_uint32(), ctypes.c_uint32()
+            return (getpeereid(peer.fileno(), ctypes.byref(uid), ctypes.byref(gid)) == 0
+                    and uid.value == os.geteuid())
+        if sys.platform == "linux":
+            cred = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+            return struct.unpack("iII", cred)[1] == os.geteuid()
+    except (AttributeError, OSError, struct.error):
+        pass
+    return False
 
 
 def read_code(name):
-    address = pipe_address(0)
-    if not address:
+    pipe_id = None if approval_disabled() else pipe_identity(0)
+    if not pipe_id:
         return bounded(sys.stdin.buffer), False
-    # Advertise only while reading code. The producer queues consent before
-    # writing stdout, so after EOF there is no reason to wait for a peer.
-    try:
-        listener = socket.socket(socket.AF_UNIX)
-    except OSError:
-        return bounded(sys.stdin.buffer), False
-    with listener:
+    # A fresh private directory per pipe. Never remove a pre-existing
+    # socket or directory, even if it looks stale.
+    address = socket_address(pipe_id, name)
+    folder = Path(address).parent
+    with ExitStack() as cleanup:
         try:
-            listener.bind(address + name)
+            listener = cleanup.enter_context(socket.socket(socket.AF_UNIX))
+            folder.mkdir(mode=0o700)
+            cleanup.callback(folder.rmdir)
+            listener.bind(address)
+            cleanup.callback(os.unlink, address)
             listener.listen(1)
             listener.setblocking(False)
         except OSError:
             return bounded(sys.stdin.buffer), False
         data = bounded(sys.stdin.buffer)
+        # Consent was queued before stdout was written. Never wait for
+        # a producer after EOF if there is no connection.
         try:
             peer, _ = listener.accept()
             with peer:
                 peer.settimeout(0.2)
-                if same_user(peer) and peer.recv(32, socket.MSG_WAITALL) == hashlib.sha256(data).digest():
+                if verify_peer(peer) and peer.recv(32, socket.MSG_WAITALL) == hashlib.sha256(data).digest():
                     return data, True
         except OSError:
             pass
         return data, False
 
 
-def receiver(address):
+def receiver(pipe_id):
     # Allow a late-starting interpreter a short chance to register.
     deadline = time.monotonic() + 0.15
+    addresses = [(socket_address(pipe_id, name), name) for name in RUNTIMES]
     while True:
-        for name in RUNTIMES:
+        for address, name in addresses:
             try:
                 peer = socket.socket(socket.AF_UNIX)
             except OSError:
                 return None, None
             try:
                 peer.settimeout(0.1)
-                peer.connect(address + name)
-                if same_user(peer):
+                peer.connect(address)
+                if verify_peer(peer):
                     return peer, name
             except OSError:
                 pass
@@ -549,8 +593,8 @@ def receiver(address):
 
 
 def release(name, data, origin):
-    address = pipe_address(1)
-    peer, runtime_name = receiver(address) if address else (None, None)
+    pipe_id = None if approval_disabled() else pipe_identity(1)
+    peer, runtime_name = receiver(pipe_id) if pipe_id else (None, None)
     if peer is None:
         approve(data, f"{name} stream to downstream process", persist=False)
         return
