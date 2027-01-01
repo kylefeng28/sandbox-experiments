@@ -577,6 +577,16 @@ def download(name, real, args):
         cmd = [real, "--no-config", "--no-hsts", "-O", "-", *flags]
         if trusted:
             cmd.append("--max-redirect=0")
+    if output != "-":
+        dest = Path(output)
+        with tempfile.NamedTemporaryFile(dir=dest.parent) as temp:
+            status = subprocess.call([*cmd, url], stdout=temp)
+            if status:
+                return status
+            mark(temp.fileno(), origin)
+            os.link(temp.name, dest)
+        return 0
+
     with subprocess.Popen([*cmd, url], stdout=subprocess.PIPE) as child:
         try:
             with child.stdout:
@@ -586,19 +596,11 @@ def download(name, real, args):
             raise
         if child.wait():
             return child.returncode
-    if output != "-":
-        dest = Path(output)
-        with tempfile.NamedTemporaryFile(dir=dest.parent) as temp:
-            mark(temp.fileno(), origin)
-            temp.write(data)
-            temp.flush()
-            os.link(temp.name, dest)
-    else:
-        if redirected:
-            mark(1, origin)
-        elif not os.isatty(1) and not trusted:
-            release(name, data, origin)
-        sys.stdout.buffer.write(data)
+    if redirected:
+        mark(1, origin)
+    elif not os.isatty(1) and not trusted:
+        release(name, data, origin)
+    sys.stdout.buffer.write(data)
     return 0
 
 

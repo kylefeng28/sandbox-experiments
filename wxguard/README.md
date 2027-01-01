@@ -121,7 +121,7 @@ over the override. OS enforcement is independent.
 
 | Input | Behavior |
 | --- | --- |
-| curl / GNU wget to a named file | Buffer successful transfer, set quarantine and origin on a private file, publish by hard link without replacing existing paths. Fail closed on tagging or link errors. |
+| curl / GNU wget to a named file | Stream directly to a private file beside the destination. After success, set quarantine and origin, then publish by hard link without replacing existing paths. Fail closed on tagging or link errors. |
 | Download to regular stdout (`>`) | Warn and tag the open descriptor before releasing bytes. Prefer `curl -o file`, `curl -O` or `wget -O file`. The shell may already have truncated or followed a symlink. Append redirection can mislabel existing content. |
 | Download to a pipe | Warn, buffer and request permission before releasing unknown bytes. Terminal output passes through, including possible control sequences. |
 | Interpreter stdin | Warn on pipes. Buffer non-TTY code through EOF, check it and replay via stdin. With an explicit script or command, stdin is data and passes through. |
@@ -364,8 +364,11 @@ its entries have no scope. Reapprove reviewed scripts in the new installation.
   GNU wget accepts `-q`, `-nv`, `-O` and simple remote names. Use `-O -` for
   wget stdout. Explicit names handle unusual URL basenames. Config files,
   multi-transfer options and unsupported flags are refused. curl forces
-  HTTP failure handling and disables URL globbing. Inputs are limited to
-  16 MiB each. Live streams wait for EOF, with no download deadline by default.
+  HTTP failure handling and disables URL globbing. Named downloads such as
+  `curl -o file`, `curl -O` and `wget -O file` have no wxguard size limit.
+  The 16 MiB limit still applies to scripts and downloads through stdout,
+  including pipes, `curl -o -` and shell redirection with `>`.
+  Live streams wait for EOF, with no download deadline by default.
 - Installed when available: sh/bash/zsh/fish and python/python3 (`-c`),
   Lua (`-e`), Node (`-e/-p`), Perl (`-e/-E`). Use separate code arguments.
   Common simple flags and Bash `-ec`, `-s -- args` work. Module loaders,

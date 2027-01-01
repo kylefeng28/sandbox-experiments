@@ -28,7 +28,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(503)
             return
         self.send_response(404 if self.path == "/bad" else 200)
+        if self.path == "/partial":
+            self.send_header("Content-Length", str(len(SCRIPT) + 1))
         self.end_headers()
+        if self.path == "/large":
+            for _ in range(16):
+                self.wfile.write(b"x" * (1024 * 1024))
+            self.wfile.write(b"!")
+            return
         self.wfile.write(SCRIPT)
 
     def log_message(self, *args):
@@ -361,13 +368,14 @@ os.execv("/bin/bash", ["bash", "-c", sys.argv[1]])
                 self.trust()
                 self.assertEqual(subprocess.check_output(args, env=env), b"reviewed:yes")
 
-    def check_origin(self, path):
+    def check_origin(self, path, url=None):
+        url = url or self.url
         with path.open("rb") as stream:
             if guard.MAC:
                 raw = guard.attribute(stream.fileno(), "com.apple.metadata:kMDItemWhereFroms", None)
-                self.assertEqual(plistlib.loads(raw), [self.url])
+                self.assertEqual(plistlib.loads(raw), [url])
             else:
-                self.assertEqual(os.getxattr(stream.fileno(), "user.xdg.origin.url"), self.url.encode())
+                self.assertEqual(os.getxattr(stream.fileno(), "user.xdg.origin.url"), url.encode())
 
     def test_linux_origin(self):
         with patch.object(guard.sys, "platform", "linux"), patch.object(guard, "MAC", False), \
@@ -393,6 +401,26 @@ os.execv("/bin/bash", ["bash", "-c", sys.argv[1]])
         self.check_origin(self.base / "run.sh")
         self.call("curl", "-o", "missing", self.url[:-6]+"bad", code=22)
         self.assertFalse((self.base/"missing").exists())
+
+    def test_large_download(self):
+        url = self.url.replace("/run.sh", "/large")
+        with tempfile.TemporaryDirectory(dir=self.base) as folder:
+            dest = Path(folder) / "herdr"
+            self.call("curl", "-fsSL", url, "-o", dest)
+            self.call("curl", "-fsSLO", url)
+            for path in (dest, self.base / "large"):
+                self.assertEqual(path.stat().st_size, 16 * 1024 * 1024 + 1)
+                with path.open("rb") as stream:
+                    stream.seek(-1, os.SEEK_END)
+                    self.assertEqual(stream.read(), b"!")
+                self.marked(path)
+                self.check_origin(path, url)
+            result = self.call("curl", "-s", url, "-o", "-", code=126)
+            self.assertIn(b"input exceeds 16 MiB", result.stderr)
+            self.assertEqual(result.stdout, b"")
+            self.call("curl", "-s", url.replace("/large", "/partial"),
+                      "-o", Path(folder) / "partial", code=18)
+            self.assertEqual(list(Path(folder).iterdir()), [dest])
 
     def test_curl_retries_and_timeouts(self):
         self.server.retried = False
