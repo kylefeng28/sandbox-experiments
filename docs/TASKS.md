@@ -11,6 +11,7 @@ See [architecture](ARCHITECTURE.md) for the decision contract. Check off work af
 - [x] Verify real launch events, cleanup and coverage in a disposable privileged VM.
 
 Exit when a known executable produces its expected digest without blocking launches and observation failures are visible.
+VM smoke test passed on Linux 6.18.69 under QEMU. BusyBox launches on the root mount matched the independently computed digest. A nested tmpfs launch was excluded, and execution continued after monitor termination. Overflow handling was unit tested.
 
 ## M2 — Evaluate trust offline
 
@@ -39,7 +40,7 @@ Exit when Run once cannot authorize a second launch and Always allow survives re
 
 ## M5 — Developer builds without repeated prompts
 
-- [ ] Add opt-in policy tests for account, writer digest, generation, block precedence and changed output.
+- [x] Add opt-in policy tests for account, writer digest, generation, block precedence and changed output.
 - [ ] Trace GCC, Clang, Rust/Cargo and Go builds including external linkers, temporary files and atomic renames.
 - [ ] Prototype reliable final-writer attribution and stable measurement. Reject ambiguous writes, event loss and PID reuse.
 - [ ] Persist scoped build evidence. Add enrollment, revocation, expiry, audit reasons and a purge command.
