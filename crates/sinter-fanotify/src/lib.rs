@@ -42,6 +42,10 @@ pub struct WriterMonitor(Group);
 
 #[derive(Debug)]
 pub enum WriterEvent {
+    Open {
+        pid: i32,
+        file: File,
+    },
     Modify {
         pid: i32,
         file: File,
@@ -50,11 +54,15 @@ pub enum WriterEvent {
         pid: i32,
         file: File,
     },
-    /// A queue overflow or merged modify/close lost the ordering evidence.
+    /// Invalidate evidence for this inode when notifications merge.
+    Ambiguous {
+        file: File,
+    },
+    /// A queue overflow lost the ordering evidence for the entire mount.
     Overflow,
 }
 
-const WRITES: u64 = libc::FAN_MODIFY | libc::FAN_CLOSE_WRITE;
+const WRITES: u64 = libc::FAN_OPEN | libc::FAN_MODIFY | libc::FAN_CLOSE_WRITE;
 
 impl WriterMonitor {
     pub fn new(path: &Path) -> io::Result<Self> {
@@ -70,13 +78,15 @@ impl WriterMonitor {
 fn decode_writer(meta: Metadata, file: Option<File>) -> io::Result<WriterEvent> {
     let mask = meta.mask;
     match decode(WRITES, meta, file)? {
+        Event::Open { pid, file } if mask == libc::FAN_OPEN => Ok(WriterEvent::Open { pid, file }),
         Event::Open { pid, file } if mask == libc::FAN_MODIFY => {
             Ok(WriterEvent::Modify { pid, file })
         }
         Event::Open { pid, file } if mask == libc::FAN_CLOSE_WRITE => {
             Ok(WriterEvent::Close { pid, file })
         }
-        Event::Open { .. } | Event::Overflow => Ok(WriterEvent::Overflow),
+        Event::Open { file, .. } => Ok(WriterEvent::Ambiguous { file }),
+        Event::Overflow => Ok(WriterEvent::Overflow),
     }
 }
 
@@ -261,7 +271,7 @@ mod tests {
         ));
         assert!(matches!(
             decode_writer(header(WRITES), file()),
-            Ok(WriterEvent::Overflow)
+            Ok(WriterEvent::Ambiguous { .. })
         ));
         assert!(matches!(
             decode_writer(header(libc::FAN_Q_OVERFLOW), None),
