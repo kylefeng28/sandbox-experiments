@@ -1,5 +1,9 @@
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
+import io
+import tarfile
+import hashlib
 import unittest
 from unittest.mock import patch
 
@@ -47,6 +51,52 @@ class EnrollmentTests(unittest.TestCase):
                 enroll.append_rules(out, [("verified c b", "bad")])
             self.assertEqual(out.read_text(), "# admin\n# x\nverified a b\n")
             self.assertEqual(out.stat().st_mode & 0o777, 0o600)
+
+    def test_apt_release_binding(self):
+        with tempfile.TemporaryDirectory() as td:
+            directory = Path(td)
+            index = directory / "Packages"
+            index.write_text("Package: sample\nVersion: 1\nArchitecture: amd64\nSHA256: " + "a" * 64)
+            args = SimpleNamespace(apt_keyring=None, fingerprint=None,
+                                   apt_release=index, apt_index=index)
+            digest = hashlib.sha256(index.read_bytes()).hexdigest()
+
+            def fake_signature(td, *_):
+                (Path(td) / "Release").write_text(
+                    f"SHA256:\n {digest} {index.stat().st_size} main/binary-amd64/Packages\n")
+                return "signer"
+
+            with patch("enroll.authenticated_key", side_effect=fake_signature):
+                key, catalog = enroll.apt_catalog(args)
+                self.assertEqual(key, "signer")
+                self.assertEqual(catalog["sample", "1", "amd64"], "a" * 64)
+                index.write_text("tampered")
+                with self.assertRaises(ValueError):
+                    enroll.apt_catalog(args)
+
+    @patch("enroll.subprocess.check_output", return_value="1\tamd64")
+    @patch("enroll.subprocess.Popen")
+    def test_apt_archive_binding(self, child, _):
+        payload = io.BytesIO()
+        with tarfile.open(mode="w", fileobj=payload) as out:
+            entry = tarfile.TarInfo("./usr/bin/sample")
+            entry.size = 3
+            out.addfile(entry, io.BytesIO(b"abc"))
+        payload.seek(0)
+        process = child.return_value.__enter__.return_value
+        process.stdout = payload
+        process.wait.return_value = 0
+        with tempfile.TemporaryDirectory() as td:
+            archive = Path(td) / "sample_1_amd64.deb"
+            archive.write_bytes(b"fixture")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            proof = "key", {("sample", "1", "amd64"): digest}
+            _, files = enroll.apt_evidence("sample", proof, Path(td))
+            self.assertEqual(files["/usr/bin/sample"], hashlib.sha256(b"abc").hexdigest())
+            archive.write_bytes(b"tampered")
+            with self.assertRaises(ValueError):
+                enroll.apt_evidence("sample", proof, Path(td))
+            child.assert_called_once()
 
     def test_untrusted_policy_directory(self):
         with tempfile.TemporaryDirectory() as td:

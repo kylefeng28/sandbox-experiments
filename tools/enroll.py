@@ -4,6 +4,10 @@ import argparse
 from collections import defaultdict
 import fcntl
 import gzip
+import lzma
+import tarfile
+import time
+from email.utils import parsedate_to_datetime
 import hashlib
 import shutil
 import os
@@ -121,6 +125,98 @@ def verify_manifest(args):
     return hashlib.sha256(public_key).hexdigest(), manifest_entries(data)
 
 
+def authenticated_key(td, keyring, allowed_keys, arguments):
+    gpg = ["/usr/bin/gpg", "--homedir", td, "--no-options", "--batch", "--no-autostart"]
+    subprocess.run(gpg + ["--import", keyring.resolve(strict=True)], check=True,
+                   stderr=subprocess.DEVNULL)
+    status = subprocess.check_output(gpg + ["--status-fd", "1", *arguments], text=True)
+    records = [line.split() for line in status.splitlines() if line.startswith("[GNUPG:] ")]
+    valid = [r[-1] for r in records if r[1] == "VALIDSIG" and r[-1] in allowed_keys]
+    rejected = {"EXPKEYSIG", "EXPSIG", "REVKEYSIG", "BADSIG", "ERRSIG", "KEYREVOKED"}
+    if not valid or any(r[1] in rejected for r in records):
+        raise ValueError("unacceptable or unpinned OpenPGP signature")
+    primary = valid[0]
+    signer = hashlib.sha256(subprocess.check_output(gpg + ["--export", primary])).hexdigest()
+    print(f"OpenPGP primary {primary}, policy ID {signer}")
+    return signer
+
+
+def apt_catalog(args):
+    """Follow a pinned InRelease signature to a Packages index by exact digest."""
+    with tempfile.TemporaryDirectory() as td:
+        plain = Path(td) / "Release"
+        signer = authenticated_key(td, args.apt_keyring, args.fingerprint,
+                                   ["--output", plain, "--verify", args.apt_release.resolve(strict=True)])
+        release = plain.read_text()
+    for line in release.splitlines():
+        if line.startswith("Valid-Until: "):
+            if parsedate_to_datetime(line[13:]).timestamp() <= time.time():
+                raise ValueError("expired APT release")
+    data = args.apt_index.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    matched = None
+    for row in ("\n" + release).partition("\nSHA256:\n")[2].splitlines():
+        if not row.startswith(" "):
+            break
+        fields = row.split()
+        if len(fields) == 3 and fields[:2] == [digest, str(len(data))] and re.fullmatch(
+            r"(?:.*/)?Packages(?:\.xz|\.gz)?", fields[2]
+        ):
+            matched = fields[2]
+            break
+    if not matched:
+        raise ValueError("APT index missing from authenticated Release or digest mismatch")
+    if matched.endswith(".xz"):
+        data = lzma.decompress(data)
+    elif matched.endswith(".gz"):
+        data = gzip.decompress(data)
+    index = {}
+    for stanza in data.decode().split("\n\n"):
+        record = dict(line.split(": ", 1) for line in stanza.splitlines()
+                      if not line.startswith(" ") and ": " in line)
+        if "Package" in record and HEX.fullmatch(record.get("SHA256", "")):
+            index[record["Package"], record["Version"], record["Architecture"]] = record["SHA256"]
+    return signer, index
+
+
+def apt_evidence(package, catalog, archives):
+    signer, index = catalog
+    version, arch = subprocess.check_output(
+        ["/usr/bin/dpkg-query", "-W", "-f=${Version}\\t${Architecture}", package], text=True
+    ).split("\t")
+    name = package.partition(":")[0]
+    expected = index.get((name, version, arch))
+    if not expected:
+        raise ValueError(f"missing installed version in signed index for {package}")
+    with tempfile.TemporaryDirectory() as td:
+        archive = Path(td) / "archive.deb"
+        for path in archives.glob(f"{name}_*_{arch}.deb"):
+            shutil.copyfile(path, archive)
+            with archive.open("rb") as f:
+                digest = hashlib.sha256()
+                while data := f.read(131072):
+                    digest.update(data)
+            if digest.hexdigest() == expected:
+                break
+        else:
+            raise ValueError(f"no authenticated cached deb for {package}")
+        entries = {}
+        with subprocess.Popen(["/usr/bin/dpkg-deb", "--fsys-tarfile", archive],
+                              stdout=subprocess.PIPE) as child:
+            with tarfile.open(fileobj=child.stdout, mode="r|") as files:
+                for item in files:
+                    if item.isfile():
+                        h = hashlib.sha256()
+                        f = files.extractfile(item)
+                        while block := f.read(131072):
+                            h.update(block)
+                        entries["/" + item.name.removeprefix("./")] = h.hexdigest()
+            child.stdout.read()
+            if child.wait():
+                raise ValueError("failed to read authenticated deb")
+    return signer, entries
+
+
 def arch_evidence(package, keyring, allowed_keys):
     """Verify a matching signed archive in a private snapshot before parsing."""
     db = Path("/var/lib/pacman/local")
@@ -134,21 +230,7 @@ def arch_evidence(package, keyring, allowed_keys):
         shutil.copyfile(source, archive)
         signature = Path(td) / "archive.sig"
         shutil.copyfile(str(source) + ".sig", signature)
-        gpg = ["/usr/bin/gpg", "--homedir", td, "--no-options", "--batch", "--no-autostart"]
-        subprocess.run(gpg + ["--import", keyring.resolve(strict=True)], check=True,
-                       stderr=subprocess.DEVNULL)
-        status = subprocess.check_output(
-            gpg + ["--status-fd", "1", "--verify", signature, archive], text=True,
-        )
-        records = [line.split() for line in status.splitlines() if line.startswith("[GNUPG:] ")]
-        valid = [r for r in records if r[1] == "VALIDSIG"]
-        rejected = {"EXPKEYSIG", "EXPSIG", "REVKEYSIG", "BADSIG", "ERRSIG", "KEYREVOKED"}
-        if len(valid) != 1 or any(r[1] in rejected for r in records):
-            raise ValueError(f"unacceptable OpenPGP signature for {package}")
-        primary = valid[0][-1]
-        if primary not in allowed_keys:
-            raise ValueError(f"unapproved OpenPGP publisher {primary}")
-        signer = hashlib.sha256(subprocess.check_output(gpg + ["--export", primary])).hexdigest()
+        signer = authenticated_key(td, keyring, allowed_keys, ["--verify", signature, archive])
         tar = ["/usr/bin/bsdtar", "-xOf", archive]
         info = subprocess.check_output(tar + [".PKGINFO"], text=True).splitlines()
         if f"pkgname = {package}" not in info or f"pkgver = {version}" not in info or f"arch = {arch}" not in info:
@@ -163,7 +245,6 @@ def arch_evidence(package, keyring, allowed_keys):
             for field in fields:
                 if field.startswith(b"sha256digest="):
                     entries[os.fsdecode(name)] = field.partition(b"=")[2].decode("ascii")
-        print(f"{package} {version}: OpenPGP primary {primary}, policy ID {signer}")
         return signer, entries
 
 
@@ -247,18 +328,28 @@ def main():
     parser.add_argument("--verify-only", action="store_true", help="enroll verified provenance without approvals")
     parser.add_argument("--arch-keyring", type=Path, help="OpenPGP public keys for Arch cached packages")
     parser.add_argument("--fingerprint", action="append", type=str.upper, help="trusted OpenPGP primary fingerprint, repeatable")
+    parser.add_argument("--apt-keyring", type=Path, help="OpenPGP public keys for APT")
+    parser.add_argument("--apt-release", type=Path, help="clear-signed InRelease")
+    parser.add_argument("--apt-index", type=Path, help="original Packages, Packages.xz or Packages.gz")
+    parser.add_argument("--apt-archives", type=Path, default=Path("/var/cache/apt/archives"))
     args = parser.parse_args()
     cosign = (args.manifest, args.key, args.bundle)
     if any(cosign) and (args.local or not all(cosign)):
         parser.error("supply --manifest, --key and --bundle together without --local")
-    if args.arch_keyring or args.fingerprint:
+    apt = (args.apt_keyring, args.apt_release, args.apt_index)
+    if any(apt):
+        if not Path("/usr/bin/dpkg-deb").is_file():
+            parser.error("APT verification requires dpkg-deb")
+        if not all(apt) or not args.fingerprint or args.local or any(cosign) or args.arch_keyring:
+            parser.error("use --apt-keyring, --apt-release, --apt-index and --fingerprint together as the only source")
+    elif args.arch_keyring or args.fingerprint:
         if not args.arch_keyring or not args.fingerprint or args.local or any(cosign):
             parser.error("use --arch-keyring and --fingerprint together and separately from other sources")
         if not Path("/var/lib/pacman/local").is_dir():
             parser.error("Arch verification requires an installed pacman database")
-    if args.verify_only and not (all(cosign) or args.arch_keyring):
+    if args.verify_only and not (all(cosign) or args.arch_keyring or all(apt)):
         parser.error("--verify-only needs verified evidence")
-    if args.apply and not (args.local or all(cosign) or args.arch_keyring):
+    if args.apply and not (args.local or all(cosign) or args.arch_keyring or all(apt)):
         parser.error("choose explicit --local or supply signed evidence")
     if args.apply and (os.geteuid() != 0 or not sys.stdin.isatty()):
         parser.error("--apply requires root and an interactive terminal")
@@ -267,6 +358,7 @@ def main():
         print("Verified Cosign key SHA-256", signed[0])
     elif args.local and args.apply:
         print("WARNING: Local exceptions bypass publisher checks for all accounts.")
+    catalog = apt_catalog(args) if all(apt) else None
     groups = inventory(args.package)
     pending = []
     matched = False
@@ -277,28 +369,30 @@ def main():
         packages = groups[name]
         print(name, sum(map(len, packages.values())), "executable files in", len(packages), "packages")
         print(" ".join(ascii(p) for p in sorted(packages)))
-        if not args.apply:
-            if signed or args.arch_keyring:
+        if args.apply:
+            while True:
+                answer = input("Enroll group? [y]es / [d]etails / [q]uit without saving / [N]o ").lower()
+                if answer != "d":
+                    break
                 for package, files in packages.items():
-                    if args.arch_keyring:
-                        signed = arch_evidence(package, args.arch_keyring, args.fingerprint)
-                    package_rules(package, files, signed, args.verify_only)
-                print("All selected files verified. No policy changes.")
+                    for path in files:
+                        print(ascii(package), ascii(str(path)))
+            if answer == "q":
+                return
+            if answer != "y":
+                continue
+        elif not (signed or args.arch_keyring or catalog):
             continue
-        while True:
-            answer = input("Enroll group? [y]es / [d]etails / [q]uit without saving / [N]o ").lower()
-            if answer != "d":
-                break
-            for package, files in packages.items():
-                for path in files:
-                    print(ascii(package), ascii(str(path)))
-        if answer == "q":
-            return
-        if answer == "y":
-            for package, files in packages.items():
-                if args.arch_keyring:
-                    signed = arch_evidence(package, args.arch_keyring, args.fingerprint)
-                pending.extend(package_rules(package, files, signed, args.verify_only))
+        for package, files in packages.items():
+            if args.arch_keyring:
+                signed = arch_evidence(package, args.arch_keyring, args.fingerprint)
+            elif catalog:
+                signed = apt_evidence(package, catalog, args.apt_archives)
+            rules = package_rules(package, files, signed, args.verify_only)
+            if args.apply:
+                pending.extend(rules)
+        if not args.apply:
+            print("All selected files verified. No policy changes.")
     if not matched:
         raise ValueError("no matching installed executables")
     if pending:
@@ -308,5 +402,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, EOFError, subprocess.CalledProcessError) as err:
+    except (OSError, ValueError, EOFError, tarfile.TarError, lzma.LZMAError, subprocess.CalledProcessError) as err:
         sys.exit(f"Enrollment aborted: {err}")
