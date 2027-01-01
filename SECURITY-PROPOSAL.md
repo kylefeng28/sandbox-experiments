@@ -39,9 +39,56 @@ It can read the selected source snapshot, falsify test results, consume a bounde
 
 **Where the experiments fit** — `wxguard` catches accidental execution, `unpipe` explains installers, `sb` confines running code and Santa Linux checks execution trust. The proposed defaults above go beyond what these tools currently provide.
 
-[Permission tables](#permission-budgets-by-task) · [Linux recipes](LINUX-SANDBOXES.md) · [Real incidents](#what-real-incidents-tell-us-to-withhold) · [Design lessons](#design-lessons-beyond-browsers)
+[Defense in depth](#defense-in-depth-and-the-swiss-cheese-model) · [Protection tiers](#choose-a-tier-for-the-workload) · [Permission tables](#permission-budgets-by-task) · [Linux recipes](LINUX-SANDBOXES.md)
+
+[Real incidents](#what-real-incidents-tell-us-to-withhold) · [Design lessons](#design-lessons-beyond-browsers)
 
 [Browser precedents](#what-browsers-can-teach-the-shell) · [Threats and gaps](#what-to-defend-against) · [Workflow](#proposed-default-workflow) · [Agent approvals](#approval-without-command-fatigue) · [Platform plans](#how-to-build-this-on-each-platform) · [Rollout and tests](#rollout-and-proof)
+
+## Defense in depth and the Swiss cheese model
+
+An unknown executable and a familiar interpreter running a malicious dependency pose different problems. A strict executable allowlist might stop the first immediately. The second might never launch a new executable. **If the first control makes the wrong decision, what still stands between the program and the harm?**
+
+In [James Reason’s Swiss cheese model](https://pmc.ncbi.nlm.nih.gov/articles/PMC1070929/), each defense has gaps that can change over time. Harm occurs when a path opens through all the relevant gaps. Applied to [defense in depth](https://csrc.nist.gov/glossary/term/defense_in_depth), this suggests a practical way to design a workstation. Pick a specific loss, such as disclosure of a client repository, and trace every route to it. Count a second defense only if it can still help when the first one fails.
+
+### Layers you can combine
+
+| Layer | Security question | Protection and examples | What it buys | Where it falls short or adds friction |
+|---|---|---|---|---|
+| **Execution control** | Should this code start? | Execution rules in Santa or fapolicyd, publisher and digest checks | Block known-bad binaries or require approval for unknown ones. | A denylist misses new threats. Strict allowlists interrupt local builds. Approved runtimes can evaluate new code. Execution approval alone sets no data boundary. |
+| **Resource permissions** | What may it do here? | Deny-by-default resource policies with App Sandbox, AppArmor or Landlock | Restrict file operations and other supported actions even when the app runs in the normal host environment. | Missing rules can break saves, plugins or updates. Check child processes, inherited handles and requests to outside helpers. |
+| **Environment isolation** | What environment does it see? | Private filesystem view, scratch home, separate XDG directories, isolated processes and sockets | Give software familiar writable paths without exposing real settings, credentials or neighboring projects. | Changing environment variables alone leaves real paths reachable. Shared mounts and sockets reintroduce access. A process sandbox still shares the host kernel. |
+| **Network and identity isolation** | What can leave or be done in my name? | Isolated network, scoped fetcher, separate signing and deployment services | Prevent a build from using a standing credential or sending arbitrary requests. | Approved uploads, model context and logs can carry private data. Offline tests may need fixtures or local services. |
+| **Persistence control** | What survives the task? | Disposable writes, reviewed patch import, protected toolchains and caches | Keep a one-off run from changing tomorrow’s shell, editor or compiler. | A plausible malicious patch can survive review. Reviewing generated files and large diffs costs time. |
+| **Resource limits** | How much damage can one run do? | CPU, memory, process, disk and spending limits with independent teardown | Bound resource exhaustion, runaway agents and background work. | A low limit kills legitimate builds. A stolen secret can fit in a few bytes. |
+| **Virtualization** | What if the worker compromises its kernel? | VM with a separate guest kernel and minimal virtual devices | Put a hypervisor boundary between the guest and host. | Shared folders, forwarded credentials and networking remain usable by design. Images need patching and startup costs increase. |
+| **Detection and recovery** | How will I know and recover? | Protected decision logs, independent release checks, credential revocation and tested backups | Detect unexpected effects, stop further use and restore damaged state. | Detection may be late. Restoring a snapshot cannot recall disclosed data or undo a publication. |
+
+**A private home can improve compatibility while reducing authority.** Suppose Neovim fails because it cannot write its history. A broad exception for the real home would solve the immediate error and expose unrelated data. A private writable state directory also solves it. If history matters across sessions, persist just that directory for one project. This is a useful order for handling denials. First try disposable state, then a narrow persistent grant, then a separate service for operations that need someone’s identity.
+
+### Choose a tier for the workload
+
+These are suggested combinations. A stricter tier can allow *more* freedom inside its boundary. For example, a disposable build worker can run every freshly compiled binary while the host refuses unknown executables. Choose based on the worst credible consequence, including the value of the data the task must see.
+
+| Tier | Good fit | Starting combination | What would make me change it? |
+|---|---|---|---|
+| 1 · Guarded host | Familiar desktop tools on a machine where unexpected launches are the main concern | Execution policy, protected installation paths and recovery copies | If an approved program processes hostile inputs or loads third-party code, restrict its resources too. |
+| 2 · Confined application | PDF viewer, music player or single-purpose service | Deny by default, selected files, private persistent app state and feature-specific network access | If the app needs a shell, many build tools or broad writable paths, give it a separate workspace. |
+| 3 · Disposable workspace | Routine development, unfamiliar repositories, tests and agent commands | Clean filesystem view, unprivileged worker, offline execution, quotas, private caches and reviewed export | If sharing the host kernel is unacceptable or the task needs privileged system changes, move it to a guest. |
+| 4 · Disposable VM | Unknown native software, operating system installers or privileged builds | Separate kernel, clean image, copied inputs, no host credentials, explicit network policy and controlled export | If hostile behavior is expected, remove everyday desktop integrations and separate the lab from work systems. |
+| 5 · Isolated analysis lab | Known malware or suspected targeted samples | Dedicated analysis host or isolated environment, disposable guest, synthetic data, no route to production, no shared folders, clipboard or device passthrough | If the isolation assumptions cannot be verified, keep the sample inert and use a qualified analysis service. |
+
+**My default for developer work is tier 3.** Keep the host toolchain protected, let the worker run arbitrary code and make export a separate decision. A VM with the real home shared read-write can be worse for ransomware than a process sandbox with no host writes. [Windows Sandbox’s configuration guidance](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file) illustrates how networking and mapped folders change even a virtualized environment’s exposure.
+
+### Look for failures that line up
+
+| Loss to prevent | How several defenses can fail together | Independent check |
+|---|---|---|
+| A dependency publishes a poisoned release | The package is signed, the interpreter is approved, and a clean VM receives the same publishing token as the CI runner. | Run the build with a synthetic package and confirm the registry rejects publication from the worker. Only a separate service can publish the approved digest. |
+| An offline agent steals source through its controller | The shell has no network, but its output flows into a hosted model or a public build log. | Put a synthetic marker in a restricted fixture and inspect what actually reaches the receiving service. Keep sensitive tasks local if that channel cannot be constrained. |
+| A disposable build changes future executions | The workspace is discarded, but a writable compiler cache is shared with trusted jobs. | Have a test worker write a marker into its cache. Verify that a fresh release job cannot see it and that the worker cannot modify the release cache. |
+
+The most consequential gaps are often introduced during troubleshooting. If one “allow all” button exposes the real home, network and credentials together, a single frustrated click defeats three protections. Make exceptions independent, temporary and visible. A test that needs an HTTP fixture should be able to reach that fixture without also gaining access to the user’s SSH agent.
 
 ## What browsers can teach the shell
 
