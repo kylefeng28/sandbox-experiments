@@ -2,19 +2,16 @@ mod boot;
 mod builds;
 mod dialog;
 mod enforce;
-mod rules;
 use enforce::Client;
+use serde_json::{Value, json};
 use sinter_fanotify::{Event, Monitor};
 use sinter_measure::measure;
-use serde_json::{Value, json};
-use std::fs::File;
+use sinterd::rules;
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::path::Path;
 
-const USAGE: &str = "Usage: sinterd inspect FILE
-       sinterd check-policy
-       sinterd monitor MOUNT_PATH
+const USAGE: &str = "Usage: sinterd monitor MOUNT_PATH
        sinterd lockdown MOUNT_PATH
        sinterd standalone MOUNT_PATH UID
        sinterd interactive MOUNT_PATH UID
@@ -78,23 +75,6 @@ fn run() -> io::Result<()> {
     let mut out = io::stdout();
     match (command, args.next(), args.next()) {
         (Some("--help" | "-h"), None, None) => writeln!(out, "{USAGE}"),
-        (Some("check-policy"), None, None) => {
-            if !rules::Rules::load()?.has_baseline() {
-                return Err(io::Error::other("no system-wide approvals"));
-            }
-            writeln!(
-                out,
-                "Policy parsed. At least one system approval exists. Boot and login coverage still require review."
-            )
-        }
-        (Some("inspect"), Some(path), None) => {
-            let hash = measure(&File::open(path)?)?;
-            writeln!(
-                out,
-                "{}",
-                json!({"event":"inspect", "sha256":hex::encode(hash)})
-            )
-        }
         (Some("monitor"), Some(path), None) => monitor(Path::new(&path)),
         (Some("service"), Some(path), None) => enforce::service(Path::new(&path)),
         (Some("lockdown"), Some(path), None) => {
@@ -131,6 +111,7 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
 
     #[test]
     fn reports_overflow_and_failed_measurements() {

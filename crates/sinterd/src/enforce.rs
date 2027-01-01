@@ -4,10 +4,10 @@ use crate::{
     dialog::{self, Answer},
     rules::{Hash, Rules},
 };
+use serde_json::json;
 use sinter_fanotify::{Enforcer, Monitor, PermissionEvent};
 use sinter_measure::measure;
 use sinter_policy::{Decision, Mode, Request, evaluate_with_compilers};
-use serde_json::json;
 use std::{
     fs::{self, File},
     io::{self, Write},

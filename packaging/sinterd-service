@@ -12,6 +12,7 @@ import uuid
 
 STATE = Path("/var/lib/sinter/service-guard")
 BINARY = Path("/usr/local/bin/sinterd")
+CONTROL = Path("/usr/local/bin/sinterctl")
 UNIT = Path("/etc/systemd/system/sinterd.service")
 BOOT = Path("/proc/sys/kernel/random/boot_id")
 POLICY = Path("/etc/sinter/policy")
@@ -65,10 +66,18 @@ def managed_unit():
     return not UNIT.is_symlink() and UNIT.read_bytes() in (source, legacy)
 
 
+def check_executable(path):
+    check_path(path)
+    if not os.access(path, os.X_OK):
+        raise ValueError(f"install an executable at {path} first")
+
+
 def install():
-    check_path(BINARY)
-    if not os.access(BINARY, os.X_OK):
-        raise ValueError(f"install an executable at {BINARY} first")
+    check_executable(BINARY)
+    check_executable(CONTROL)
+    # The previous installation must be retired before starting a second daemon.
+    if os.path.lexists(UNIT.with_name("santad.service")):
+        raise ValueError("remove the legacy unit first, see docs/MIGRATION.md")
     source = Path(__file__).resolve().with_name(UNIT.name).read_bytes()
     if UNIT.is_symlink() or (UNIT.exists() and not managed_unit()):
         raise ValueError(f"refusing to overwrite a different unit at {UNIT}")
@@ -100,14 +109,14 @@ def confirm(uid=None):
     if not any(re.fullmatch(r"(?:allow|approve\s+[0-9A-Fa-f]{64})\s+[0-9A-Fa-f]{64}", line.partition("#")[0].strip())
                for line in POLICY.read_text().splitlines()):
         raise ValueError("review and enroll a baseline policy first")
-    check_path(BINARY)
-    subprocess.run([str(BINARY), "check-policy"], check=True)
+    check_executable(CONTROL)
+    subprocess.run([str(CONTROL), "check-policy"], check=True)
     print(WARNING, file=sys.stderr)
     print(f"Standalone will monitor until the dialog agent for UID {uid} is ready. "
           "After activation, unknown launches without an eligible prompt can be denied.")
     if not sys.stdin.isatty() or input("Type ENABLE STANDALONE to confirm: ") != "ENABLE STANDALONE":
         raise ValueError("confirmation cancelled")
-    replace(STATE / "confirmed", f"standalone {uid} {nonce} {current}\n".encode())
+    replace(STATE / "confirmed", f"sinter-v1 standalone {uid} {nonce} {current}\n".encode())
     print("Standalone requested on next start, including automatic restarts and reboots.")
 
 
@@ -127,7 +136,7 @@ def uninstall():
     UNIT.unlink()
     (STATE / "installed").unlink(missing_ok=True)
     subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=True)
-    print("Service removed. Binary and policy retained.")
+    print("Service removed. Executables and policy retained.")
 
 
 if __name__ == "__main__":

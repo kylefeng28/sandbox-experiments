@@ -20,8 +20,10 @@ fn uuid(value: &str) -> bool {
 // remains valid on later boots until explicitly revoked or reinstalled.
 fn authorized(current: &str, installed: &str, confirmed: &str) -> Option<u32> {
     let (nonce, initial) = installed.split_once(' ')?;
-    // Legacy confirmations carried no client mode or account. Never reuse one.
-    let (uid, record) = confirmed.strip_prefix("standalone ")?.split_once(' ')?;
+    // Namespace consent so that copying a legacy guard directory cannot arm Sinter.
+    let (uid, record) = confirmed
+        .strip_prefix("sinter-v1 standalone ")?
+        .split_once(' ')?;
     let user = crate::rules::account(uid).ok()?;
     let (approval, observed) = record.split_once(' ')?;
     ([nonce, initial, observed, current].into_iter().all(uuid)
@@ -96,7 +98,7 @@ mod tests {
     #[test]
     fn requires_reboot_and_mode_specific_consent_for_this_install() {
         let installed = format!("{C} {A}");
-        let confirmed = format!("standalone 1000 {C} {B}");
+        let confirmed = format!("sinter-v1 standalone 1000 {C} {B}");
         assert_eq!(authorized(A, &installed, &confirmed), None);
         assert_eq!(authorized(B, &installed, &confirmed), Some(1000));
         assert_eq!(authorized(C, &installed, &confirmed), Some(1000));
@@ -104,8 +106,9 @@ mod tests {
         for bad in [
             String::new(),
             format!("{C} {B}"),
-            format!("standalone 1000 {C} {A}"),
-            format!("standalone 0 {C} {B}"),
+            format!("standalone 1000 {C} {B}"),
+            format!("sinter-v1 standalone 1000 {C} {A}"),
+            format!("sinter-v1 standalone 0 {C} {B}"),
             format!("lockdown 1000 {C} {B}"),
             format!("{confirmed} extra"),
         ] {
@@ -115,7 +118,7 @@ mod tests {
     #[test]
     fn rejects_corruption_in_any_record() {
         let installed = format!("{C} {A}");
-        let confirmed = format!("standalone 1000 {C} {B}");
+        let confirmed = format!("sinter-v1 standalone 1000 {C} {B}");
         for bad in [
             "",
             "garbage",
@@ -126,7 +129,11 @@ mod tests {
             assert_eq!(authorized(bad, &installed, &confirmed), None);
             assert_eq!(authorized(B, &format!("{C} {bad}"), &confirmed), None);
             assert_eq!(
-                authorized(B, &installed, &format!("standalone 1000 {C} {bad}")),
+                authorized(
+                    B,
+                    &installed,
+                    &format!("sinter-v1 standalone 1000 {C} {bad}")
+                ),
                 None
             );
         }
