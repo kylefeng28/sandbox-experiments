@@ -99,6 +99,24 @@ Use `"$HOME/.local/lib/wxguard-cli/bin/wxguard" doctor` to inspect the new
 prefix. It starts with empty policy stores. Review any keys and allowlists
 before migrating them. Update the wrappers and guard.py together.
 
+## Disable checks for one trusted command
+
+```bash
+wxguard off -- bash ./build.sh --verbose
+wxguard off make test
+```
+
+`off` sets `WXGUARD_OFF=1` in the command's environment and replaces itself
+with that command. Descendants that inherit the variable skip wrapper checks,
+download tagging and Bash/Zsh source hooks. A child that clears its environment
+loses the override. Long-lived children can keep it after the command returns.
+The calling shell and other pipeline stages are unaffected. To cover a whole
+trusted pipeline, run it inside `wxguard off bash -c '...'`.
+
+Only use this for a command whose entire process tree you trust. There is no
+prompt and no saved policy change. Root and `WXGUARD_DENY=1` take precedence
+over the override. OS enforcement is independent.
+
 ## What gets checked
 
 | Input | Behavior |

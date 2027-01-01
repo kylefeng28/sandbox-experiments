@@ -1,5 +1,9 @@
 # Bash and Zsh. Resolve once and source the reviewed bytes in this shell.
 _wx_source() {
+    if [[ ${WXGUARD_OFF:-} == 1 && ${WXGUARD_DENY:-} != 1 && $EUID != 0 ]]; then
+        builtin source "$@"
+        return $?
+    fi
     local _wx_path=${1-} _wx_rest=$PATH: _wx_dir _wx_tmp _wx_status
     [[ -n $_wx_path ]] || return 126
     shift

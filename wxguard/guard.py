@@ -674,6 +674,8 @@ def runtime(name, real, args):
 
 def execute(name, args):
     real = ROOT / "real" / name
+    if name in TOOLS and os.getenv("WXGUARD_OFF") == "1" and not approval_disabled():
+        os.execv(real, [name, *args])
     if name in ("curl", "wget"):
         return download(name, real, args)
     if name == "source" and (len(args) != 1 or args[0].startswith(("-", "+"))):
@@ -737,6 +739,8 @@ def doctor():
     print("Prefix:", ascii(str(ROOT)))
     print("Platform:", sys.platform, "Python:", sys.version.split()[0])
     print("Interactive approval:", backend())
+    if os.getenv("WXGUARD_OFF") == "1" and not approval_disabled():
+        print("Wrappers disabled for this command tree")
     broken = False
     for name in ("wxguard", *TOOLS, "check-source"):
         wrapper = ROOT / ("check-source" if name == "check-source" else "bin/" + name)
@@ -798,6 +802,8 @@ def main():
     commands.add_parser("doctor", help="inspect installation, trust stores and platform setup")
     preview = commands.add_parser("show", help="preview file trust without marking or running it")
     preview.add_argument("file", type=Path)
+    off = commands.add_parser("off", help="disable wrappers for one command and its descendants")
+    off.add_argument("argv", nargs=argparse.REMAINDER, metavar="COMMAND [ARGS...]")
     run = commands.add_parser("exec", help="run a tool through wxguard policy")
     # Capture the tool together with its arguments so argparse preserves its "--".
     run.add_argument("argv", nargs=argparse.REMAINDER, metavar="TOOL [ARGS...]",
@@ -808,6 +814,15 @@ def main():
         return doctor()
     if options.command == "show":
         return show(options.file)
+    if options.command == "off":
+        args = options.argv
+        if args[:1] == ["--"]:
+            args = args[1:]
+        if not args:
+            off.error("expected a command")
+        if approval_disabled():
+            raise Denied("cannot disable checks as root or with WXGUARD_DENY=1")
+        os.execvpe(args[0], args, dict(os.environ, WXGUARD_OFF="1"))
     if not options.argv or options.argv[0] not in [*TOOLS, "source"]:
         run.error("expected a supported tool")
     LABEL = f"wxguard[{options.argv[0]}]"
