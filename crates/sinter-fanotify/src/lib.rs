@@ -35,18 +35,48 @@ impl Monitor {
     }
 }
 
-/// Observe writable closes for diagnostics. The returned Event::Open holds
-/// the file that was closed. A close does not establish a write, final-writer
-/// identity, or compiler provenance. Never grant an approval based on it.
+/// Modification and writable-close telemetry. These events can merge, omit
+/// memory-mapped writes, or outlive the reported PID. They cannot by themselves
+/// establish final-writer identity or compiler provenance.
 pub struct WriterMonitor(Group);
+
+#[derive(Debug)]
+pub enum WriterEvent {
+    Modify {
+        pid: i32,
+        file: File,
+    },
+    Close {
+        pid: i32,
+        file: File,
+    },
+    /// A queue overflow or merged modify/close lost the ordering evidence.
+    Overflow,
+}
+
+const WRITES: u64 = libc::FAN_MODIFY | libc::FAN_CLOSE_WRITE;
 
 impl WriterMonitor {
     pub fn new(path: &Path) -> io::Result<Self> {
-        Group::new(path, libc::FAN_CLASS_NOTIF, libc::FAN_CLOSE_WRITE).map(Self)
+        Group::new(path, libc::FAN_CLASS_NOTIF, WRITES).map(Self)
     }
 
-    pub fn next_event(&mut self) -> io::Result<Event> {
-        self.0.read()
+    pub fn next_event(&mut self) -> io::Result<WriterEvent> {
+        let (meta, file) = self.0.read_record()?;
+        decode_writer(meta, file)
+    }
+}
+
+fn decode_writer(meta: Metadata, file: Option<File>) -> io::Result<WriterEvent> {
+    let mask = meta.mask;
+    match decode(WRITES, meta, file)? {
+        Event::Open { pid, file } if mask == libc::FAN_MODIFY => {
+            Ok(WriterEvent::Modify { pid, file })
+        }
+        Event::Open { pid, file } if mask == libc::FAN_CLOSE_WRITE => {
+            Ok(WriterEvent::Close { pid, file })
+        }
+        Event::Open { .. } | Event::Overflow => Ok(WriterEvent::Overflow),
     }
 }
 
@@ -150,6 +180,11 @@ impl Group {
     }
 
     fn read(&self) -> io::Result<Event> {
+        let (meta, file) = self.read_record()?;
+        decode(self.mask, meta, file)
+    }
+
+    fn read_record(&self) -> io::Result<(Metadata, Option<File>)> {
         // Reading a single event keeps ownership of queued descriptors in
         // the kernel even if the caller stops immediately after this read.
         let mut bytes = [0u8; size_of::<Metadata>()];
@@ -177,7 +212,7 @@ impl Group {
         // SAFETY: The private group supplies a fresh descriptor for every
         // nonnegative fd. Take ownership before any further validation.
         let file = (meta.fd >= 0).then(|| unsafe { File::from_raw_fd(meta.fd) });
-        decode(self.mask, meta, file)
+        Ok((meta, file))
     }
 }
 
@@ -191,7 +226,7 @@ fn decode(mask: u64, meta: Metadata, file: Option<File>) -> io::Result<Event> {
         ));
     }
     match (meta.mask, file) {
-        (kind, Some(file)) if kind == mask => Ok(Event::Open {
+        (kind, Some(file)) if kind != 0 && kind & !mask == 0 => Ok(Event::Open {
             pid: meta.pid,
             file,
         }),
@@ -212,13 +247,25 @@ mod tests {
     }
 
     #[test]
-    fn close_monitor_is_distinct_from_execution_monitor() {
-        let header = header(libc::FAN_CLOSE_WRITE);
+    fn writer_events_preserve_separate_masks_and_reject_ambiguous_order() {
         let file = || Some(File::open("/dev/null").unwrap());
-        assert!(decode(header, file()).is_err());
+        assert!(decode(header(libc::FAN_CLOSE_WRITE), file()).is_err());
+        assert!(decode_writer(header(libc::FAN_OPEN_EXEC), file()).is_err());
         assert!(matches!(
-            super::decode(libc::FAN_CLOSE_WRITE, header, file()),
-            Ok(Event::Open { pid: 1234, .. })
+            decode_writer(header(libc::FAN_MODIFY), file()),
+            Ok(WriterEvent::Modify { pid: 1234, .. })
+        ));
+        assert!(matches!(
+            decode_writer(header(libc::FAN_CLOSE_WRITE), file()),
+            Ok(WriterEvent::Close { pid: 1234, .. })
+        ));
+        assert!(matches!(
+            decode_writer(header(WRITES), file()),
+            Ok(WriterEvent::Overflow)
+        ));
+        assert!(matches!(
+            decode_writer(header(libc::FAN_Q_OVERFLOW), None),
+            Ok(WriterEvent::Overflow)
         ));
     }
 
