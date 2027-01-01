@@ -9,6 +9,7 @@ import select
 import shlex
 import socket
 import struct
+import sys
 import time
 import shutil
 import subprocess
@@ -176,23 +177,59 @@ os.execv("/bin/bash", ["bash", "-c", sys.argv[1]])
         getpeer.return_value = -1
         self.assertFalse(guard.verify_peer(Mock()))
 
-    def test_socket_address(self):
+    @patch.object(guard, "MAC", True)
+    def test_darwin_socket_address(self):
         with patch.dict(os.environ, TMPDIR="/" + "x" * 100):
             path = guard.socket_address("pipe:[1]", "python3")
             self.assertLess(len(os.fsencode(path)), 104)
             self.assertTrue(path.startswith("/tmp/"))
             self.assertNotEqual(path, guard.socket_address("pipe:[2]", "python3"))
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, TMPDIR=folder):
-            self.terminal(f"set -o pipefail; curl -s {self.url} | sh", b"n", 126)
+            self.assertEqual(list(guard.socket_addresses("pipe:[1]", "python3")), [path])
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux abstract sockets")
+    def test_abstract_socket(self):
+        with patch.dict(os.environ, TMPDIR="/dev/null"):
+            output = self.terminal(f"curl -s {self.url} | sh", b"y")
+            self.assertIn(b"wxguard[curl | sh]: Approval required", output)
+            self.assertEqual(output.count(b"Approval required"), 1)
+
+    def test_filesystem_socket(self):
+        bind = socket.socket.bind
+
+        def filesystem_only(sock, address):
+            if address.startswith("\0"):
+                raise PermissionError("abstract sockets blocked")
+            return bind(sock, address)
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder, patch.dict(os.environ, TMPDIR=folder), \
+                patch.object(socket.socket, "bind", filesystem_only):
+            pipe_id = f"test-{os.getpid()}"
+            with guard.approval_listener(pipe_id, "sh") as listener:
+                path = Path(listener.getsockname())
+                self.assertEqual(path.parent.parent, Path(folder))
+                self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+                peer, name = guard.receiver(pipe_id)
+                self.assertEqual(name, "sh")
+                with peer, listener.accept()[0] as accepted:
+                    self.assertTrue(guard.verify_peer(accepted))
             self.assertFalse(os.listdir(folder))
 
     def test_pipe_fallback(self):
-        with patch.dict(os.environ, TMPDIR="/dev/null"):
-            output = self.terminal(f"curl -s {self.url} | sh", [b"y", b"n"], 126)
-            self.assertEqual(output.count(b"Approval required"), 2)
-            self.assertNotIn(b"wxguard[curl | sh]", output)
-            self.assertIn(b"wxguard[curl]: stdout is a pipe", output)
-            self.assertIn(b"wxguard[sh]: pipe into sh stdin", output)
+        bootstrap = """
+import runpy, socket, sys
+def blocked(*args):
+    raise PermissionError("socket bind blocked")
+socket.socket.bind = blocked
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        shell = shlex.join(["/usr/bin/python3", "-IS", "-c", bootstrap,
+                            str(self.root / "guard.py"), "exec", "sh"])
+        output = self.terminal(f"curl -s {self.url} | {shell}", [b"y", b"n"], 126)
+        self.assertEqual(output.count(b"Approval required"), 2)
+        self.assertNotIn(b"wxguard[curl | sh]", output)
+        self.assertIn(b"wxguard[curl]: stdout is a pipe", output)
+        self.assertIn(b"wxguard[sh]: pipe into sh stdin", output)
 
     def test_pipeline(self):
         command = f"set -o pipefail; curl -s '{self.url}?token=private#fragment' | sh"

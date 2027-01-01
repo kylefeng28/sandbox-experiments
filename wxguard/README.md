@@ -17,7 +17,8 @@ system Python, the same trust stores and the same checks on script bytes.
 | Quarantine | `user.quarantine` via Python xattrs | `com.apple.quarantine` via libc |
 | Download origin | `user.xdg.origin.url` as UTF-8 | `com.apple.metadata:kMDItemWhereFroms` as a binary plist |
 | Direct anonymous pipe identity | procfs `/proc/self/fd/<fd>` | Sorted endpoint handles via [libproc `proc_pidfdinfo()`](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info.h) |
-| Approval communication | Filesystem Unix socket, UID via `SO_PEERCRED` | Filesystem Unix socket, UID via [`getpeereid()`](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/getpeereid.3.html) |
+| Pipeline approval socket | Abstract Unix socket first, filesystem Unix socket fallback | Filesystem Unix socket |
+| Peer UID check | `SO_PEERCRED` for either socket type | [`getpeereid()`](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/getpeereid.3.html) |
 | Optional inbox enforcement | fapolicyd rules for execution and interpreter opens | Santa File Access Policy for listed processes |
 
 ## Try it in a disposable shell
@@ -338,9 +339,16 @@ names the interpreter and asks to **release and execute** the previewed
 bytes. Choose once to approve just this transfer. Always saves the existing
 inline/stream approval, which applies across interpreters.
 
-The interpreter creates a filesystem Unix socket in a fresh private directory
-under `$TMPDIR` (or `/tmp` if unset, relative or too long for the socket path).
-Both wrappers derive the address from the user, installation, anonymous pipe
+On Linux, the interpreter first tries to listen on an abstract Unix socket.
+This needs no temporary files and the kernel removes the address on close.
+If listener setup fails, Linux uses the same filesystem socket implementation
+as macOS. The downloader probes abstract addresses first on Linux.
+
+Filesystem sockets live in a fresh private directory under `$TMPDIR` (or
+`/tmp` if unset, relative or too long for the socket path). Both wrappers
+must select the same directory for filesystem discovery to work.
+
+The wrappers derive the address from the user, installation, anonymous pipe
 identity and interpreter. On Linux they read the pipe inode from procfs.
 On macOS they sort [the two handles Darwin reports for opposite pipe ends](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/sys_pipe.c).
 Both wrappers verify the peer's effective UID.
@@ -348,14 +356,14 @@ Both wrappers verify the peer's effective UID.
 The downloader waits up to 150 ms for discovery and sends the
 approved SHA-256 separately before writing stdout. At EOF the receiver
 checks the complete stream against that digest. The socket closes after
-one use and the interpreter removes its socket and directory. Abrupt termination
-can leave stale paths, which wxguard refuses to reuse. No temporary allowlist
-or process-group trust survives the pipe.
+one use. For filesystem sockets, the interpreter removes the socket and its
+directory. Abrupt termination can leave stale paths, which wxguard refuses
+to reuse. No temporary allowlist or process-group trust survives the pipe.
 This assumes cooperative same-user processes, like the rest of wxguard.
 
-An intermediate filter such as `cat`, different temporary directories, or a
-sandbox blocking pipe inspection, local sockets or peer checks can prevent
-coordination. Release and execution then remain separate decisions.
+An intermediate filter such as `cat` or a sandbox blocking pipe inspection,
+local sockets or peer checks can prevent coordination.
+Release and execution then remain separate decisions.
 A listed HTTPS origin skips only the release check.
 A script taking piped data as input still needs its own script approval.
 

@@ -1,6 +1,6 @@
 """Shared policy for the wxguard launchers. Run with Python -I -S."""
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import ctypes
 import errno
 import fcntl
@@ -514,15 +514,24 @@ def pipe_identity(fd):
     return None
 
 
-def socket_address(pipe_id, runtime):
+def socket_address(pipe_id, runtime, *, filesystem=False):
     key = os.fsencode(ROOT) + b"\0" + str(pipe_id).encode("ascii")
     folder = f"wxguard-{os.geteuid()}-{hashlib.sha256(key).hexdigest()[:24]}"
+    if sys.platform == "linux" and not MAC and not filesystem:
+        return f"\0{folder}/{runtime}"
     base = Path(os.getenv("TMPDIR") or "/tmp")
     # Darwin sun_path has 104 bytes including the terminator. Make the
     # fallback independent of which runtime the producer is probing.
     if not base.is_absolute() or len(os.fsencode(base / folder)) + 2 + max(map(len, RUNTIMES)) > 104:
         base = Path("/tmp")
     return str(base / folder / runtime)
+
+
+def socket_addresses(pipe_id, runtime):
+    preferred = socket_address(pipe_id, runtime)
+    yield preferred
+    if preferred.startswith("\0"):
+        yield socket_address(pipe_id, runtime, filesystem=True)
 
 
 def verify_peer(peer):
@@ -543,26 +552,38 @@ def verify_peer(peer):
     return False
 
 
+@contextmanager
+def approval_listener(pipe_id, name):
+    for address in socket_addresses(pipe_id, name):
+        with ExitStack() as cleanup:
+            try:
+                listener = cleanup.enter_context(socket.socket(socket.AF_UNIX))
+                if address.startswith("\0"):
+                    listener.bind(address)
+                else:
+                    # Only clean up paths created by this listener.
+                    folder = Path(address).parent
+                    folder.mkdir(mode=0o700)
+                    cleanup.callback(folder.rmdir)
+                    listener.bind(address)
+                    cleanup.callback(os.unlink, address)
+                listener.listen(1)
+                listener.setblocking(False)
+            except OSError:
+                continue
+            yield listener
+            return
+    yield None
+
+
 def read_code(name):
     pipe_id = None if approval_disabled() else pipe_identity(0)
     if not pipe_id:
         return bounded(sys.stdin.buffer), False
-    # A fresh private directory per pipe. Never remove a pre-existing
-    # socket or directory, even if it looks stale.
-    address = socket_address(pipe_id, name)
-    folder = Path(address).parent
-    with ExitStack() as cleanup:
-        try:
-            listener = cleanup.enter_context(socket.socket(socket.AF_UNIX))
-            folder.mkdir(mode=0o700)
-            cleanup.callback(folder.rmdir)
-            listener.bind(address)
-            cleanup.callback(os.unlink, address)
-            listener.listen(1)
-            listener.setblocking(False)
-        except OSError:
-            return bounded(sys.stdin.buffer), False
+    with approval_listener(pipe_id, name) as listener:
         data = bounded(sys.stdin.buffer)
+        if listener is None:
+            return data, False
         # Consent was queued before stdout was written. Never wait for
         # a producer after EOF if there is no connection.
         try:
@@ -579,7 +600,9 @@ def read_code(name):
 def receiver(pipe_id):
     # Allow a late-starting interpreter a short chance to register.
     deadline = time.monotonic() + 0.15
-    addresses = [(socket_address(pipe_id, name), name) for name in RUNTIMES]
+    addresses = [(address, name) for name in RUNTIMES
+                 for address in socket_addresses(pipe_id, name)]
+    addresses.sort(key=lambda pair: not pair[0].startswith("\0"))
     while True:
         for address, name in addresses:
             try:

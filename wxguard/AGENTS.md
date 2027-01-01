@@ -34,11 +34,13 @@ APIs so imports and unrelated operations still work when an API is unavailable.
 | SSH / terminal | Foreground /dev/tty with canonical input and echo | Same |
 | Metadata | user.quarantine and user.xdg.origin.url | com.apple.quarantine and binary plist WhereFroms via libc |
 | Direct pipe identity | /proc/self/fd pipe inode | libproc proc_pidfdinfo with both endpoint handles |
-| Coordination | Filesystem AF_UNIX socket in a private TMPDIR subdirectory | Same |
+| Coordination | Abstract AF_UNIX listener first, shared filesystem fallback | Filesystem AF_UNIX socket in a private TMPDIR subdirectory |
 | Unix peer UID | SO_PEERCRED | getpeereid via libc |
 | Optional inbox enforcement | fapolicyd | Santa File Access Policy |
 
-Use separate release and execution checks if coordination is unavailable.
+Keep filesystem socket creation, discovery and cleanup shared between Darwin
+and the Linux fallback. Use separate release and execution checks if
+coordination is unavailable.
 Check Darwin ABI layouts against Apple headers, including return sizes.
 Account for short Unix socket path limits and long macOS TMPDIR paths.
 
