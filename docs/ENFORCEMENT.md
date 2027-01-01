@@ -1,0 +1,73 @@
+# Testing execution policy
+
+**Use a disposable VM with a separate test mount and an open recovery console.** Foreground enforcement starts immediately. The reboot guard applies only to the [packaged systemd service](SERVICE.md). A directory on the root filesystem will select the whole root mount, even when the directory is empty.
+
+## First deny and allow
+
+Start with a fresh test VM, a trusted checkout, no existing policy and no other enforcer. Build the release binary as described in the [README](../README.md). Use a dedicated tmpfs for the test. Stop on any command failure, especially a failed mount. Verify that findmnt shows /mnt/sinter-test as its own mount.
+
+```sh
+sudo mkdir /mnt/sinter-test
+sudo mount -t tmpfs -o size=32M,nosuid,nodev tmpfs /mnt/sinter-test
+findmnt --mountpoint /mnt/sinter-test
+sudo cp /usr/bin/true /usr/bin/false /mnt/sinter-test/
+sudo python3 -I tools/enroll.py --package coreutils --local --apply
+sudo ./target/release/sinterd check-policy
+```
+
+Approve the core group in this example. This deliberately creates a local exception for the installed coreutils files. Both test files should now run. To test a changed executable, append a harmless byte to the **copy** and verify its new digest.
+
+```sh
+printf x | sudo tee -a /mnt/sinter-test/false >/dev/null
+sha256sum /mnt/sinter-test/false /usr/bin/false
+mountpoint -q /mnt/sinter-test && sudo ./target/release/sinterd lockdown /mnt/sinter-test
+```
+
+In another terminal, run /mnt/sinter-test/true followed by /mnt/sinter-test/false. The first should succeed. Expect a permission error and an explicit denial in the daemon's JSON for the second. A normal exit code of 1 from false is insufficient evidence of blocking. Stop sinterd with Ctrl+C before unmounting. Discard the VM after testing.
+
+## Rule format and lifetime
+
+The daemon reads /etc/sinter/policy at startup. Files and parent directories must be root-owned and protected from group and other writes. Use one whitespace-separated rule per line. A # introduces a comment. Digest and publisher fields are 64 hexadecimal characters. See [enrollment](ENROLLMENT.md) for publisher identifiers. Generate verified records through the helper. The daemon trusts the administrator's records and does not verify detached signatures on every launch.
+
+| Record | Meaning |
+| --- | --- |
+| `deny DIGEST` | Block this digest even if otherwise approved |
+| `allow DIGEST` | Explicit local exception for all accounts, bypassing publisher checks |
+| `publisher KEY` | Enable a verified signing identity |
+| `verified KEY DIGEST` | Bind measured bytes to the identity established during enrollment |
+| `approve KEY DIGEST` | Approve a verified digest system-wide while its publisher remains trusted |
+| `compiler UID DIGEST GENERATION` | Delegate output trust to an approved writer for one non-root account in developer mode |
+
+Rules are independent of path. Remove obsolete approvals on upgrades. To revoke an identity, remove its publisher line and review independent local exceptions. To block specific bytes through every route, add a deny. Restart the daemon after edits. Existing processes continue running.
+
+## Interactive approvals
+
+Use an ordinary graphical account with Python 3, PyGObject and GTK 4. Start the desktop agent **without sudo** before enabling enforcement. The agent must be able to bind /run/user/UID/sinterd.sock. If a previous agent was killed, check for a stale socket before starting another.
+
+```sh
+python3 -I tools/sinter-dialog.py
+```
+
+In another terminal, select a package using a [verified enrollment source](ENROLLMENT.md) with `--apply --verify-only`. Choose a digest without an existing local or system approval. Copy that executable unchanged onto the test mount. Start with the UID of your graphical user.
+
+```sh
+mountpoint -q /mnt/sinter-test && sudo ./target/release/sinterd interactive /mnt/sinter-test "$(id -u)"
+```
+
+Launch the copy as that user. **No** rejects this launch. **Run once** answers a single kernel event. **Always allow** appends a publisher, digest and UID approval to /etc/sinter/approvals. Remove the corresponding user line while the daemon is stopped to revoke it. The file is separate from package enrollment. Account approvals apply in subsequent enforcement modes, including service lockdown.
+
+Only verified, trusted and unapproved digests can prompt. The daemon accepts one outstanding dialog. Additional prompt requests, missing agents, disconnects and timeouts deny the attempt. The response window is 30 seconds. Both endpoints check Unix peer credentials. This is account-level trust. Any process controlling that account could impersonate the agent, and background jobs under the same UID can trigger prompts. There is no desktop session isolation or Polkit challenge yet. Root, mismatched UID credentials, permitted capabilities, set-ID files and detected file capabilities are excluded from account grants.
+
+## Developer builds
+
+Enable only for a trusted developer who may already run arbitrary code. The goal is to reduce repeated prompts. Neither the compiler nor its inputs are sandboxed. Do not use this as a security boundary against that account.
+
+1. Identify the final writer, which may be ld, ld.lld, rust-lld or Go's link tool. Approve its exact digest system-wide through verified enrollment or a reviewed local exception. Approve any other executables needed on the selected mount separately.
+2. Add a compiler line to the policy with the numeric developer UID, final writer SHA-256 and an integer generation. Increase the generation when replacing a rule. The compiler and output must both be on the selected mount. Do not delegate to a shell, editor or copier.
+3. Run `sudo ./target/release/sinterd developer MOUNT_PATH "$(id -u)"` with the actual test mount. Build and run as that account. Look for the decision reason `developer_build`. This mode applies lockdown to other unknown executables and never prompts.
+
+The tracker matches an approved launch to a process start time, account and executable inode. It looks for a modification or an initially zeroed header followed by a writable close by the same live writer. The resulting ELF must match the device, inode, owner and remeasured digest. An atomic rename on the same filesystem can preserve the grant. A copy to another inode cannot. Grants are memory-only. Restarting clears them. Lost event ordering, fast writer exit, queue pressure, unobserved memory-mapped changes and cross-mount installs can prevent attribution. Other processes may also modify a file, so this heuristic cannot establish exclusive authorship. Only explicit compiler rules can delegate trust.
+
+## Operational limits
+
+Four workers handle events with a bounded queue. Excess requests are denied. Blocking filesystem reads and stalled logging can still delay execution. Test only on local filesystems. A fanotify crash or shutdown can release pending launches and leave the mount unprotected. Mounts, interpreted code, dynamic libraries and JIT code have separate coverage limits described in the [architecture](ARCHITECTURE.md).

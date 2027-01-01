@@ -8,4 +8,8 @@ Record user-visible changes here as they land. Move unreleased entries under a v
 
 - `sinterd inspect FILE` computes SHA-256 without executing the file.
 - `sinterd monitor MOUNT_PATH` observes execution opens on one Linux mount and emits JSON Lines with process IDs, path hints and descriptor-based hashes. It reports measurement failures and queue overflow.
-- The standalone policy library evaluates block precedence, publisher and digest approvals, account scope and opt-in compiler output rules. It requires independently verified evidence and has no effect on live launches.
+- Foreground lockdown evaluates local exceptions, explicit blocks, trusted signers and digest approvals before execution. The check-policy command validates the policy and looks for a system-wide approval.
+- The package helper prioritizes startup and desktop groups, verifies pinned Arch packages, APT repository evidence or Cosign manifests, and exports unsigned manifests for batch signing.
+- Interactive mode supports one-time, persistent and negative decisions through a GTK 4 agent. Saved grants are account-specific.
+- Experimental developer mode tracks compiler outputs for one account and the lifetime of the daemon.
+- The optional systemd unit starts in monitor mode. Lockdown requires a later boot, manual confirmation, a usable policy and a subsequent start.

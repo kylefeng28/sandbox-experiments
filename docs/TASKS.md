@@ -17,6 +17,9 @@ VM smoke test passed on Linux 6.18.69 under QEMU. BusyBox launches on the root m
 ## M2 — Evaluate trust offline
 
 - [x] Implement the pure policy decision table with precedence tests.
+- [x] Review installed package groups in priority order and enroll local or verified hashes.
+- [x] Support pinned Arch archives, signed APT metadata and Cosign manifests.
+- [ ] Test real Debian and Ubuntu archives and a production Cosign transparency bundle.
 - [ ] Verify signed RPMs and index authenticated file digests. Test tampering, key rotation and revocation.
 - [ ] Add protected SQLite storage, migrations, scoped approvals and administrative CLI.
 - [ ] Replay monitor records against policy and review bootstrap and recovery rules.
@@ -25,16 +28,21 @@ Exit when a changed binary loses approval and an untrusted signer cannot be appr
 
 ## M3 — Enforce lockdown in a VM
 
-- [ ] Implement permission responses, bounded workers, deadlines and descriptor cleanup.
+- [x] Implement permission responses, bounded workers and descriptor cleanup. Exercise allow and deny in QEMU.
+- [x] Add systemd installation, reboot and explicit consent checks, policy preflight and recovery instructions.
+- [ ] Test a complete systemd reboot, graphical login and offline recovery.
+- [ ] Bound slow file reads and logging latency.
 - [ ] Test startup, package upgrades, mount changes, overflow, daemon failure and offline rollback.
-- [ ] Package systemd and SELinux configuration and benchmark launch latency.
+- [ ] Package SELinux configuration and benchmark launch latency.
 
 Exit when approved launches succeed, other covered launches fail and operators can recover from bad policy.
 
 ## M4 — Ask the right user
 
-- [ ] Authenticate IPC and bind expiring requests to sessions. Add Polkit authorization.
-- [ ] Build the desktop dialog and approval revocation UI.
+- [x] Authenticate Unix peers, limit concurrent prompts and expire unanswered requests.
+- [x] Build GTK 4 dialog and verify No, Run once, Always allow, restart persistence and UID scope.
+- [ ] Bind requests to the correct desktop session and add Polkit authorization.
+- [ ] Build an approval revocation UI.
 - [ ] Test parallel launches, replay, disconnects, timeout and privileged jobs.
 
 Exit when Run once cannot authorize a second launch and Always allow survives restart only in its approved scope.
@@ -42,8 +50,9 @@ Exit when Run once cannot authorize a second launch and Always allow survives re
 ## M5 — Developer builds without repeated prompts
 
 - [x] Add opt-in policy tests for account, writer digest, generation, block precedence and changed output.
+- [x] Correlate writer launches, output file events and ELF digests. Test Rust LLD in a VM.
 - [ ] Trace GCC, Clang, Rust/Cargo and Go builds including external linkers, temporary files and atomic renames.
-- [ ] Prototype reliable final-writer attribution and stable measurement. Reject ambiguous writes, event loss and PID reuse.
+- [ ] Establish exclusive final-writer attribution beyond the current best-effort fanotify correlation. Test concurrent writers and PID reuse.
 - [ ] Persist scoped build evidence. Add enrollment, revocation, expiry, audit reasons and a purge command.
 - [ ] Exercise VS Code and Neovim helper rebuilds and immediate launches. Test downloads, edits, other accounts, privilege transitions and recursive grants.
 
@@ -54,3 +63,8 @@ Exit when successive verified local rebuilds execute without prompts and unrelat
 - [ ] Document verified scope for interpreters, libraries, memory-backed code, containers and new mounts.
 - [ ] Evaluate IMA, IPE, fs-verity and BPF LSM against identified gaps.
 - [ ] Exercise kernel integrity enforcement during daemon failure and document remaining risks.
+
+
+## Validation notes
+
+A QEMU guest exercised real execution opens with a scripted peer for all three dialog answers. A saved decision survived restart and did not extend to root. Separate GTK tests exercised each button. The service command stayed observational on a same-boot record and blocked with a simulated earlier installation boot. Rust LLD produced two accepted outputs with and without its mmap output option. These checks used a test mount and synthetic policy. They do not establish full desktop or boot coverage.

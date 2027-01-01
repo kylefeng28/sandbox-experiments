@@ -1,17 +1,18 @@
 # Sinter
 
-Sinter is an experimental Linux execution monitor. **The current build only observes activity.** It never blocks a launch or asks for approval.
+Sinter observes Linux execution opens and can block launches using SHA-256 and publisher approvals. **Experimental. Start with monitoring in a disposable VM.** Blocking the wrong mount can prevent boot, login or recovery.
 
 ## Current capabilities
 
-| Capability | Status |
+| Feature | Status |
 | --- | --- |
-| SHA-256 inspection of a regular file | Available without root for readable files |
-| Live execution-open events, process IDs and file hashes | Available on one selected mount per invocation |
-| JSON Lines output, measurement errors and queue overflow reports | Available on standard output |
-| Publisher, digest and account rules, including opt-in compiler output rules | Tested in the policy library only. The monitor does not evaluate rules. |
-| Publisher verification, persistent approvals and live compiler output tracking | Planned |
-| Execution blocking, desktop prompts and systemd service | Planned |
+| File inspection and live JSON monitoring | Available on Linux, one mount per process |
+| Foreground lockdown | Denies unapproved execution opens on the selected mount |
+| [Package enrollment](docs/ENROLLMENT.md) | Prioritized review by package or group. Local exceptions, pinned Arch packages, APT metadata and Cosign manifests |
+| [Interactive mode](docs/ENFORCEMENT.md#interactive-approvals) | GTK 4 dialog for one account with Run once, Always allow and No |
+| [Developer mode](docs/ENFORCEMENT.md#developer-builds) | Experimental, automatic in-memory grants for observed compiler outputs |
+| [systemd service](docs/SERVICE.md) | Monitors until a reboot and manual confirmation. Subsequent starts can enforce lockdown. |
+| Continuous kernel protection, fleet management and session-level authentication | Planned |
 
 See the [milestones](docs/TASKS.md), [changelog](docs/CHANGELOG.md) and [architecture](docs/ARCHITECTURE.md).
 
@@ -52,12 +53,33 @@ sudo install -Dm755 target/release/sinterd /usr/local/bin/sinterd
 sudo /usr/local/bin/sinterd monitor /
 ```
 
+## Review installed packages
+
+Preview the installed inventory without writing policy. The helper prioritizes core utilities, shells, login managers and desktop components.
+
+```sh
+python3 -I tools/enroll.py --group core --group shells --group login --group desktop
+```
+
+Follow [package enrollment](docs/ENROLLMENT.md) to verify signatures and select groups. The [enforcement walkthrough](docs/ENFORCEMENT.md) tests blocking and dialogs on a separate mount. Foreground enforcement commands take effect immediately.
+
+## Optional systemd service
+
+After installing the binary, follow the [service guide](docs/SERVICE.md) for warnings, confirmation and offline recovery. To install in monitor mode on a test VM, run
+
+```sh
+sudo ./packaging/sinterd-service install
+sudo journalctl -u sinterd.service -b
+```
+
+Reboot and test a complete login. Rebooting alone never enables blocking. Never confirm until you have reviewed the policy and tested recovery.
+
 ## Uninstall
 
-Stop any running monitors with **Ctrl+C**. If you installed the binary above, remove it with
+Stop foreground processes with **Ctrl+C**. If you installed the optional unit, run `sudo ./packaging/sinterd-service uninstall` before removing the executable. If you installed the binary above, remove it with
 
 ```sh
 sudo rm -- /usr/local/bin/sinterd
 ```
 
-This leaves the repository, local build and any logs you saved intact.
+The repository, local build, policy, saved approvals and logs remain intact.

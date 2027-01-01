@@ -2,21 +2,22 @@
 
 Sinter aims to answer two questions before launching a program. Who vouched for these bytes? Has this exact version been approved for this user? The default policy requires both. Developer mode can explicitly delegate approval of local builds. A trusted publisher can ship a compromised update, and a familiar filename can point to entirely different code.
 
-This is the target design. [TASKS.md](TASKS.md) tracks what actually works. Start on a disposable Fedora or RHEL VM with local filesystems and direct executable launches. Monitor mode is the default. Enforcement requires explicit operator action after reviewing coverage and bootstrap rules.
+This is the target design. [TASKS.md](TASKS.md) tracks what actually works. The current prototype uses protected text files, Unix peer credentials and a Python GTK 4 agent. See [enforcement](ENFORCEMENT.md) and [package enrollment](ENROLLMENT.md) for the implemented behavior. SQLite, D-Bus, Polkit and RPM support remain design goals. Start on a disposable VM with local filesystems and direct executable launches. Monitor mode is the default. Enforcement requires explicit operator action after reviewing coverage and bootstrap rules.
 
 ## Decision contract
 
-Evaluate rows in order. Monitor mode records the proposed outcome and permits the operation. Missing evidence never becomes an approval. Seeing a file in the audit log grants no trust.
+Evaluate rows in order. Monitor mode currently records observations only. Policy simulation is planned. Missing evidence never becomes an approval. Seeing a file in the audit log grants no trust.
 
 | First matching condition | Enforced result |
 | --- | --- |
 | Administrator block, revoked signer or blocked digest | Deny |
+| Explicit local administrator digest exception or eligible developer build | Allow within the authorized scope |
 | Cannot reliably identify the bytes or verify an allowed publisher | Deny without prompting |
 | Matching approval for publisher, SHA-256 and authorized scope | Allow |
 | New digest from a trusted publisher, eligible interactive session | Ask in interactive mode |
 | Anything else, including an unanswered prompt or lockdown cache miss | Deny |
 
-A new build gets a new decision even when installed in place. A copied file needs valid provenance at its new location. Renaming alone cannot establish trust. Keep policy, persistent approvals, cached measurements and audit history separate. On policy changes re-evaluate pending requests and invalidate stale decisions. Never cache a one-time grant.
+A new build gets a new decision even when installed in place. Package and local approvals follow the digest across paths. A developer build grant also requires the original inode. Renaming alone cannot establish trust. Keep policy, persistent approvals, cached measurements and audit history separate. On policy changes re-evaluate pending requests and invalidate stale decisions. Never cache a one-time grant.
 
 ## Components and flow
 
