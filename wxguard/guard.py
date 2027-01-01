@@ -9,11 +9,14 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import select
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 from urllib.parse import urlsplit
 import uuid
@@ -42,14 +45,126 @@ def log(message, kind="warning"):
     print(style(sys.stderr, LABEL + ":", kind), message, file=sys.stderr, flush=True)
 
 
+PROMPT_TIMEOUT = 60
+ZENITY = "/usr/bin/zenity"
+OSASCRIPT = "/usr/bin/osascript"
+MAC_ALERT = """
+use framework "Foundation"
+use scripting additions
+on run argv
+    set stream to current application's NSFileHandle's fileHandleWithStandardInput()
+    set payload to stream's readDataToEndOfFile()
+    set bodyText to (current application's NSString's alloc()'s initWithData:payload encoding:(current application's NSUTF8StringEncoding)) as text
+    set choices to {"Allow once", "Deny"}
+    if item 2 of argv is "persist" then set choices to {"Allow once", "Always allow", "Deny"}
+    set alertResult to display alert (item 1 of argv) message bodyText as critical buttons choices default button "Allow once" cancel button "Deny"
+    return button returned of alertResult
+end run
+"""
+
+
+def details(reason, digest, data, scope):
+    detail = f"  Always applies to {scope}.\n" if scope else ""
+    return (f"  {reason}\n  SHA-256: {digest}\n"
+            f"  First 400 bytes: {data[:400]!r}\n{detail}")
+
+
+def foreground(fd):
+    # Editors can share our process group while owning a raw terminal.
+    flags = termios.tcgetattr(fd)[3]
+    return (os.tcgetpgrp(fd) == os.getpgrp()
+            and flags & termios.ICANON and flags & termios.ECHO)
+
+
 def prompt(tty, reason, digest, data, scope):
+    fd = tty.fileno()
+    if not foreground(fd):
+        raise Denied("approval needs a foreground terminal in normal line mode")
     header = style(tty, f"{LABEL}: Approval required", "prompt")
     choices = "[y] once, [a] always, [N] deny" if scope else "[y] once, [N] deny"
-    detail = f"  Always applies to {scope}.\n" if scope else ""
     question = style(tty, f"Allow? {choices}", "prompt")
-    tty.write(f"\n{header}\n  {reason}\n  SHA-256: {digest}\n"
-              f"  First 400 bytes: {data[:400]!r}\n{detail}\n{question} ".encode())
-    return tty.readline(16).strip().lower()
+    os.set_blocking(fd, False)
+    message = f"\n{header}\n{details(reason, digest, data, scope)}\n{question} ".encode()
+    if tty.write(message) != len(message):
+        raise Denied("incomplete approval prompt")
+    # Losing foreground ownership between the check and read must not
+    # suspend the job. Restore the disposition before exec.
+    previous = signal.signal(signal.SIGTTIN, signal.SIG_IGN)
+    try:
+        deadline = time.monotonic() + PROMPT_TIMEOUT
+        while foreground(fd):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Denied("approval timed out")
+            if select.select([fd], [], [], min(remaining, 0.25))[0] and foreground(fd):
+                line = os.read(fd, 4096)
+                return line.strip().lower() if line.endswith(b"\n") else b""
+        raise Denied("lost foreground terminal")
+    finally:
+        signal.signal(signal.SIGTTIN, previous)
+
+
+def mac_prompt(reason, digest, data, scope):
+    # Only fixed script text goes to the AppleScript compiler.
+    command = [OSASCRIPT, "-e", MAC_ALERT, f"{LABEL}: Approval required",
+               "persist" if scope else "once"]
+    result = subprocess.run(command, input=details(reason, digest, data, scope).encode(),
+                            capture_output=True, timeout=PROMPT_TIMEOUT)
+    if result.returncode == 0:
+        if result.stdout.strip() == b"Allow once":
+            return b"y"
+        if scope and result.stdout.strip() == b"Always allow":
+            return b"a"
+    return b""
+
+
+def gui_prompt(reason, digest, data, scope):
+    if MAC:
+        return mac_prompt(reason, digest, data, scope)
+    # Keep the preview out of process listings. Text-info accepts plain stdin.
+    command = [ZENITY, "--text-info", f"--title={LABEL}: Approval required",
+               "--width=680", "--height=360",
+               "--ok-label=Allow once", "--cancel-label=Deny"]
+    if scope:
+        command.append("--extra-button=Always")
+    result = subprocess.run(command, input=details(reason, digest, data, scope).encode(),
+                            stdout=subprocess.PIPE, timeout=PROMPT_TIMEOUT,
+                            env={k: v for k, v in os.environ.items() if not k.startswith("ZENITY_")})
+    if scope and result.returncode in (0, 1) and result.stdout.strip() == b"Always":
+        return b"a"
+    if result.returncode == 0 and not result.stdout.strip():
+        return b"y"
+    return b""
+
+
+def local_display():
+    if MAC:
+        try:
+            return os.stat("/dev/console").st_uid == os.geteuid()
+        except OSError:
+            return False
+    return bool(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"))
+
+
+def backend():
+    if approval_disabled():
+        return "disabled"
+    mode = os.getenv("WXGUARD_PROMPT", "auto")
+    if mode not in ("auto", "gui", "tty"):
+        raise Denied("expected WXGUARD_PROMPT=auto, gui or tty")
+    remote = any(os.getenv(key) for key in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"))
+    if mode == "gui" or (mode == "auto" and not remote and local_display()):
+        if os.access(OSASCRIPT if MAC else ZENITY, os.X_OK):
+            return "gui"
+        if mode == "gui":
+            return "unavailable"
+    try:
+        with open("/dev/tty", "r+b", buffering=0) as tty:
+            if foreground(tty.fileno()):
+                return "tty"
+    except (OSError, termios.error):
+        pass
+    return "unavailable"
 
 
 def entries(name):
@@ -231,13 +346,9 @@ def show(path):
     if allowed:
         print("Decision: ALLOW")
         return 0
-    if not approval_disabled():
-        try:
-            with open("/dev/tty", "r+b", buffering=0):
-                print("Decision: ASK (interactive approval required)")
-                return 1
-        except OSError:
-            pass
+    if backend() in ("gui", "tty"):
+        print("Decision: ASK (interactive approval required)")
+        return 1
     print("Decision: DENY (approval unavailable)")
     return 1
 
@@ -282,14 +393,17 @@ def approve(data, reason, original=None, snapshot=None, *, persist=True):
         finally:
             os.close(fd)
     log(f"untrusted {reason} (SHA-256 {digest})")
-    if approval_disabled():
-        raise Denied("approval disabled")
+    mode = backend()
     scope = "this path and SHA-256" if original else "these bytes across inline code and streams"
-    try:
+    if not persist:
+        scope = None
+    if mode == "gui":
+        answer = gui_prompt(reason, digest, data, scope)
+    elif mode == "tty":
         with open("/dev/tty", "r+b", buffering=0) as tty:
-            answer = prompt(tty, reason, digest, data, scope if persist else None)
-    except OSError as error:
-        raise Denied("approval terminal unavailable") from error
+            answer = prompt(tty, reason, digest, data, scope)
+    else:
+        raise Denied(f"approval {mode}")
     if answer in (b"y", b"yes"):
         return
     if persist and answer in (b"a", b"always"):
@@ -538,7 +652,7 @@ def executable(path):
 def doctor():
     print("Prefix:", ascii(str(ROOT)))
     print("Platform:", sys.platform, "Python:", sys.version.split()[0])
-    print("Interactive approval:", "disabled" if approval_disabled() else "requires terminal")
+    print("Interactive approval:", backend())
     broken = False
     for name in ("wxguard", *TOOLS, "check-source"):
         wrapper = ROOT / ("check-source" if name == "check-source" else "bin/" + name)
@@ -620,6 +734,6 @@ if __name__ == "__main__":
     try:
         status = main()
         sys.exit(status if status >= 0 else 128 - status)
-    except (Denied, OSError, ValueError, subprocess.TimeoutExpired) as error:
+    except (Denied, OSError, termios.error, ValueError, subprocess.TimeoutExpired) as error:
         log("blocked: " + ascii(str(error)), "blocked")
         sys.exit(126)

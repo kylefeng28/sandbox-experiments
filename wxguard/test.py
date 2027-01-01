@@ -3,6 +3,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
 import plistlib
+import pty
+import select
+import shlex
+import time
 import shutil
 import subprocess
 import tempfile
@@ -72,33 +76,129 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(proc.returncode, code, proc.stderr)
         return proc
 
-    def interact(self, answer, *args, code=0):
-        # Simulate only /dev/tty. Keep the installed policy and real interpreter.
+    def terminal(self, command, answer=None, code=0):
+        master, slave = pty.openpty()
+        env = dict(os.environ, PATH=f"{self.root}/bin:/usr/bin:/bin",
+                   WXGUARD_DENY="0", WXGUARD_PROMPT="tty", NO_COLOR="1")
         bootstrap = """
-import builtins, runpy, sys
-from unittest.mock import MagicMock
-real_open = builtins.open
-tty = MagicMock()
-tty.__enter__.return_value = tty
-tty.readline.return_value = sys.argv.pop(1).encode() + b"\\n"
-builtins.open = lambda path, *a, **kw: tty if path == "/dev/tty" else real_open(path, *a, **kw)
-sys.argv.pop(0)
-try:
-    runpy.run_path(sys.argv[0], run_name="__main__")
-finally:
-    assert b"Allow? [y] once, [a] always, [N] deny" in tty.write.call_args.args[0]
+import fcntl, os, sys, termios
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+os.execv("/bin/bash", ["bash", "-c", sys.argv[1]])
 """
-        result = subprocess.run(
-            ["/usr/bin/python3", "-IS", "-c", bootstrap, answer, self.root / "guard.py",
-             "exec", "sh", *args], cwd=self.base, input=b"", capture_output=True, timeout=5,
-            env=dict(os.environ, WXGUARD_DENY="0"))
-        self.assertEqual(result.returncode, code, result.stderr)
-        return result.stdout
+        proc = subprocess.Popen(["/usr/bin/python3", "-IS", "-c", bootstrap, command],
+                                cwd=self.base, env=env, start_new_session=True,
+                                stdin=slave, stdout=slave, stderr=slave)
+        os.close(slave)
+        answers = list(answer) if isinstance(answer, list) else ([] if answer is None else [answer])
+        sent = 0
+        output = b""
+        deadline = time.monotonic() + 6
+        try:
+            while True:
+                if not select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
+                    self.fail(f"stalled terminal: {output!r}")
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output += chunk
+                if sent < len(answers) and output.count(b"[N] deny") > sent:
+                    os.write(master, answers[sent] + b"\n")
+                    sent += 1
+        finally:
+            os.close(master)
+            proc.wait(timeout=2)
+        self.assertEqual(proc.returncode, code, output)
+        return output
 
-    def test_terminal_style(self):
+    def interact(self, answer, *args, code=0):
+        output = self.terminal(shlex.join(["sh", *map(str, args)]) + " >result", answer, code)
+        self.assertIn(b"Allow? [y] once, [a] always, [N] deny", output)
+        return (self.base / "result").read_bytes()
+
+    def test_background(self):
+        for setup in ("set -m; sh -c true & wait $!", "stty -icanon; sh -c true"):
+            output = self.terminal(setup, code=126)
+            self.assertNotIn(b"Approval required", output)
+
+    def test_terminal_timeout_and_foreground_loss(self):
+        tty = Mock()
+        tty.write.side_effect = len
+        with patch("os.set_blocking"), patch("guard.foreground", return_value=True), \
+                patch("guard.PROMPT_TIMEOUT", 0):
+            with self.assertRaisesRegex(guard.Denied, "timed out"):
+                guard.prompt(tty, "test", "digest", SCRIPT, None)
+        with patch("os.set_blocking"), patch("guard.foreground", side_effect=[True, False]):
+            with self.assertRaisesRegex(guard.Denied, "lost foreground"):
+                guard.prompt(tty, "test", "digest", SCRIPT, None)
+
+    def test_off(self):
+        env = dict(os.environ, WXGUARD_DENY="0", PATH=f"{self.root}/bin:/usr/bin:/bin")
+        cmd = ["wxguard", "off", "--", "bash", "-c",
+               """builtin source "$1"; . "$2" ok; python3 -c 'print(42)'; exit 9""",
+               "_", self.root/"hooks.sh", self.file]
+        result = subprocess.run(cmd, env=env, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 9, result.stderr)
+        self.assertEqual(result.stdout, b"reviewed:ok42\n")
+        self.call("wxguard", "off", "sh", "-c", "true", code=126)
+        self.call("sh", self.file, code=126)
+
+    @patch.object(guard, "MAC", True)
+    def test_mac_prompt(self):
+        with patch.dict(os.environ, {}, clear=True), patch("os.stat") as info, \
+                patch("os.access", return_value=True) as access:
+            info.return_value.st_uid = os.geteuid()
+            self.assertEqual(guard.backend(), "gui")
+            access.assert_called_with("/usr/bin/osascript", os.X_OK)
+            with patch.dict(os.environ, SSH_TTY="/dev/ttys001"):
+                self.assertNotEqual(guard.backend(), "gui")
+            info.return_value.st_uid = 0
+            self.assertNotEqual(guard.backend(), "gui")
+        with patch("subprocess.run") as run:
+            for status, button, scope, expected in (
+                    (0, b"Allow once", None, b"y"), (0, b"Always allow", "scope", b"a"),
+                    (0, b"Always allow", None, b""), (1, b"Allow once", "scope", b""),
+                    (0, b"Deny", "scope", b"")):
+                run.return_value = subprocess.CompletedProcess([], status, button + b"\n")
+                self.assertEqual(guard.gui_prompt("test", "sha", SCRIPT, scope), expected)
+                command = run.call_args.args[0]
+                self.assertEqual(command[0], "/usr/bin/osascript")
+                self.assertEqual(command[-1], "persist" if scope else "once")
+                self.assertNotIn("reviewed:", str(command))
+                self.assertIn(repr(SCRIPT).encode(), run.call_args.kwargs["input"])
+
+    @patch.object(guard, "MAC", False)
+    def test_prompt_selection(self):
+        with patch.dict(os.environ, {"DISPLAY": ":1"}, clear=True), patch("os.access", return_value=True):
+            self.assertEqual(guard.backend(), "gui")
+            with patch.dict(os.environ, SSH_CONNECTION="remote"):
+                self.assertNotEqual(guard.backend(), "gui")
+            with patch.dict(os.environ, WXGUARD_DENY="1"):
+                self.assertEqual(guard.backend(), "disabled")
+        with patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 1, b"")
+            self.assertEqual(guard.gui_prompt("test", "sha", SCRIPT, "scope"), b"")
+            self.assertIn(repr(SCRIPT).encode(), run.call_args.kwargs["input"])
+            self.assertFalse(any(arg.startswith("--checkbox") for arg in run.call_args.args[0]))
+            self.assertIn("--extra-button=Always", run.call_args.args[0])
+            run.return_value = subprocess.CompletedProcess([], 0, b"")
+            self.assertEqual(guard.gui_prompt("test", "sha", SCRIPT, "scope"), b"y")
+            run.return_value.returncode = 1
+            run.return_value.stdout = b"Always\n"
+            self.assertEqual(guard.gui_prompt("test", "sha", SCRIPT, "scope"), b"a")
+            self.assertEqual(guard.gui_prompt("test", "sha", SCRIPT, None), b"")
+            self.assertNotIn("--extra-button=Always", run.call_args.args[0])
+
+    @patch("guard.foreground", return_value=True)
+    @patch("os.set_blocking")
+    @patch("select.select", return_value=([1], [], []))
+    @patch("os.read", return_value=b"y\n")
+    def test_terminal_style(self, *mocks):
         tty = Mock()
         tty.isatty.return_value = True
-        tty.readline.return_value = b"y\n"
+        tty.write.side_effect = len
         with patch.dict(os.environ, TERM="xterm", NO_COLOR=""):
             self.assertEqual(guard.style(tty, "warning", "warning"), "\033[1;33mwarning\033[0m")
             guard.prompt(tty, "transfer", "digest", b"\033[31m", None)

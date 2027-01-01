@@ -42,7 +42,7 @@ The optional OS policies cover a dedicated inbox only.
    quarantine the file. Check with `xattr -l demo.sh` on macOS or
    `getfattr -d demo.sh` on Linux (package `attr`).
 
-4. Review demo.sh, run the commands below and enter `a` at the first prompt.
+4. Review demo.sh, run the commands below and choose Always (or type `a`) at the first prompt.
    The Bash/Zsh hooks will reuse the saved file approval.
 
    ```bash
@@ -109,13 +109,35 @@ before migrating them. Update the wrappers and guard.py together.
 | Interpreter stdin | Warn on pipes. Buffer non-TTY code through EOF, check it and replay via stdin. With an explicit script or command, stdin is data and passes through. |
 | Inline code or regular script | Check even without an xattr. Unknown files owned by the caller with one link get a best-effort quarantine mark. Inline and piped bytes have no persistent file to tag. |
 
-A wrapped pipeline can ask twice, for release and execution. Prompts use
-/dev/tty, show an escaped 400-byte preview and SHA-256, and default to denial.
-A preview cannot establish safety. Root, missing controlling terminal or
-`WXGUARD_DENY=1` disables prompts. **Set the variable in automation**
-even when a controlling terminal exists. Use `set -o pipefail` in Bash/Zsh to
-notice upstream denial when the receiver sees an empty stream. Approvals
-preserve quarantine marks.
+### Interactive approval
+
+Prompts show an escaped 400-byte preview and SHA-256. A preview cannot
+establish safety. Both interfaces deny on timeout after 60 seconds.
+`wxguard doctor` reports the selected interface.
+
+- `WXGUARD_PROMPT=auto` (default) uses a native critical alert via
+  `/usr/bin/osascript` on macOS when your user owns `/dev/console`.
+  Return selects **Allow once**, Escape cancels, and **Always allow** is
+  available only for requests that can be saved.
+- On Linux, auto mode uses Zenity on a local desktop with DISPLAY or
+  WAYLAND_DISPLAY and executable `/usr/bin/zenity`. Install the optional
+  `zenity` package for this. Approval runs as your user and
+  grants no additional privileges. A cancelled or failed dialog denies
+  the request without asking again.
+- SSH sessions (including X forwarding) and systems without a local GUI
+  use `/dev/tty`. Use `ssh -t` for an interactive remote command. Without a
+  controlling terminal, unknown code is blocked. The terminal must belong
+  to the foreground process group and have canonical input and echo enabled.
+  This avoids reading from a background job or a raw terminal owned by an
+  editor. In tmux the check applies to the pane's terminal. If a job loses
+  the foreground while waiting, approval fails. Retry in a foreground shell.
+- Force either interface with `WXGUARD_PROMPT=gui` or `WXGUARD_PROMPT=tty`.
+  Root and `WXGUARD_DENY=1` disable both. **Set WXGUARD_DENY=1 in automation**,
+  especially for processes sharing a foreground group with another reader.
+
+A wrapped pipeline can ask twice, for release and execution. Use
+`set -o pipefail` in Bash/Zsh to notice upstream denial when the receiver
+sees an empty stream. Approvals preserve quarantine marks.
 
 Each wrapper labels its own messages on stderr. In `curl | sh`, look for
 `wxguard[curl]` on download warnings and `wxguard[sh]` on execution warnings.
@@ -123,7 +145,7 @@ Terminal labels use yellow for warnings, red for blocks and green for saved
 approvals. A bold cyan **Approval required** prompt asks for a decision.
 Redirected logs stay plain. Set `NO_COLOR=1` to disable styling everywhere.
 
-Enter **y** for one run, **a** or **always** to save and run, or press
+At a terminal enter **y** for one run, **a** or **always** to save and run, or press
 **Enter** to deny. Download release alone offers only once or deny. Saving
 requires a writable, single-link regular policy file owned by your user with
 no group or other write access. If saving fails, execution is denied. Choose
@@ -140,7 +162,8 @@ does not mediate every interpreter read. Windows MOTW is outside this prototype.
 ### How `curl | bash` works in two Bash sketches
 
 The installed wrappers use [guard.py](guard.py). These abbreviated examples
-omit option parsing, trust verification internals and prompt formatting.
+show the terminal path and omit option parsing, trust verification internals
+and prompt formatting.
 
 **Bash checks where the code comes from.** This sketch handles
 `bash script.sh [args...]`, `producer | bash`, `bash < script.sh` and a plain
