@@ -4,17 +4,17 @@ See [architecture](ARCHITECTURE.md) for the decision contract. Check off work af
 
 ## M1 — Observe execution safely
 
-- [ ] Build a Rust workspace and document local testing.
-- [ ] Measure SHA-256 from an open file descriptor and test replacement and offset behavior.
-- [ ] Observe execution opens on an explicitly selected Linux mount and report queue overflow.
-- [ ] Connect the monitor to structured audit output and test without privileges.
-- [ ] Verify real launch events, cleanup and coverage in a disposable privileged VM.
+- [x] Build a Rust workspace and document local testing.
+- [x] Measure SHA-256 from an open file descriptor and test replacement and offset behavior.
+- [x] Observe execution opens on an explicitly selected Linux mount and report queue overflow.
+- [x] Connect the monitor to structured audit output and test without privileges.
+- [x] Verify real launch events, cleanup and coverage in a disposable privileged VM.
 
 Exit when a known executable produces its expected digest without blocking launches and observation failures are visible.
 
 ## M2 — Evaluate trust offline
 
-- [ ] Implement the pure policy decision table with precedence tests.
+- [x] Implement the pure policy decision table with precedence tests.
 - [ ] Verify signed RPMs and index authenticated file digests. Test tampering, key rotation and revocation.
 - [ ] Add protected SQLite storage, migrations, scoped approvals and administrative CLI.
 - [ ] Replay monitor records against policy and review bootstrap and recovery rules.
@@ -37,7 +37,17 @@ Exit when approved launches succeed, other covered launches fail and operators c
 
 Exit when Run once cannot authorize a second launch and Always allow survives restart only in its approved scope.
 
-## M5 — Harden coverage
+## M5 — Developer builds without repeated prompts
+
+- [ ] Add opt-in policy tests for account, writer digest, generation, block precedence and changed output.
+- [ ] Trace GCC, Clang, Rust/Cargo and Go builds including external linkers, temporary files and atomic renames.
+- [ ] Prototype reliable final-writer attribution and stable measurement. Reject ambiguous writes, event loss and PID reuse.
+- [ ] Persist scoped build evidence. Add enrollment, revocation, expiry, audit reasons and a purge command.
+- [ ] Exercise VS Code and Neovim helper rebuilds and immediate launches. Test downloads, edits, other accounts, privilege transitions and recursive grants.
+
+Exit when successive verified local rebuilds execute without prompts and unrelated files receive no exception. See [developer mode](ARCHITECTURE.md#developer-mode-and-transitive-allowlisting).
+
+## M6 — Harden coverage
 
 - [ ] Document verified scope for interpreters, libraries, memory-backed code, containers and new mounts.
 - [ ] Evaluate IMA, IPE, fs-verity and BPF LSM against identified gaps.

@@ -1,6 +1,6 @@
 # Sinter architecture
 
-Sinter aims to answer two questions before launching a program. Who vouched for these bytes? Has this exact version been approved for this user? Both answers must be affirmative. A trusted publisher can ship a compromised update, and a familiar filename can point to entirely different code.
+Sinter aims to answer two questions before launching a program. Who vouched for these bytes? Has this exact version been approved for this user? The default policy requires both. Developer mode can explicitly delegate approval of local builds. A trusted publisher can ship a compromised update, and a familiar filename can point to entirely different code.
 
 This is the target design. [TASKS.md](TASKS.md) tracks what actually works. Start on a disposable Fedora or RHEL VM with local filesystems and direct executable launches. Monitor mode is the default. Enforcement requires explicit operator action after reviewing coverage and bootstrap rules.
 
@@ -40,6 +40,22 @@ Show the escaped executable path, verified signer, package and version when avai
 | No | Deny this attempt. A later launch can ask again. |
 
 Bind responses to unique expiring requests. Reject replay, wrong-session replies and stale policy versions. Deny on timeout, disconnect or failed persistence. Never route privileged or background jobs to an arbitrary desktop. Rate-limit requests and bound outstanding descriptors. Keep unrelated launches moving while a user decides.
+
+## Developer mode and transitive allowlisting
+
+Developer workstations rebuild tools frequently. For example, a Neovim or VS Code extension may compile and immediately start a new helper after every update. An administrator can opt a particular account and toolchain into **transitive allowlisting**. This is a deliberate exception to the two normal checks. A verified local build can substitute for both vendor provenance and manual hash approval. Keep it off by default.
+
+Apply administrator blocks and revocations first. After successful measurement, allow a matching verified build record under an active compiler rule before checking ordinary publisher approvals. Otherwise continue through the standard table. A compiler's permission to run never by itself grants authority to approve outputs. A generated program receives execution rights only.
+
+### Establishing build provenance
+
+1. Enroll an approved toolchain for one account with exact writer digests and a rule generation. Show the warning that anyone who controls build inputs can create runnable code. Permit administrators to disable this feature entirely.
+2. Trace representative builds in observation mode. Following the [North Pole cookbook](https://northpole.dev/cookbook/transitive/), identify the process that actually produced the final bytes. GCC and Clang may delegate to ld or lld, rustc may invoke a system linker, and Go may use its own link tool or an external linker. Discover these per toolchain. Never grant this power to the editor, a directory, an entire process tree or a generic copy utility.
+3. Require reliable attribution of the final writer and its build context. Correlate process lifetime, executable identity and file identity across writable handles, temporary outputs and atomic installation. A close event alone cannot prove the last writer. A rename alone cannot confer trust. Evaluate kernel instrumentation or an isolated build service before enabling grants.
+4. After finalization, measure stable output bytes. Store the output digest, account, writer digest, rule generation and audit evidence in daemon-owned storage. On execution remeasure and check current policy. If an immediate launch races finalization, wait only within a bounded deadline. On ambiguous writes, tracking loss or timeout, withhold the exception.
+5. Reject stale evidence after rule changes or writer revocation. Expire unused records and provide an inspection and purge command. Show “Allowed by local build” with writer and digest in history. New verified builds need no dialog. Downloaded plugin binaries take the ordinary approval path.
+
+This feature weakens isolation from untrusted source code and build scripts. A linker can process arbitrary inputs. Restrict developer exceptions to appropriate accounts and exclude privilege-changing launches. A kernel integrity policy that mandates vendor signatures must explicitly accommodate local builds before this mode can work.
 
 ## Security boundaries and rollout
 
