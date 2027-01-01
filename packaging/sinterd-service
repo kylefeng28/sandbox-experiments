@@ -2,6 +2,7 @@
 """Install the service and explicitly authorize lockdown after a monitored reboot."""
 import argparse
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -87,7 +88,8 @@ def confirm():
         raise ValueError("reboot required before confirming lockdown")
     systemctl("is-active", "--quiet")
     check_path(POLICY)
-    if not any(line.startswith("allow ") for line in POLICY.read_text().splitlines()):
+    if not any(re.fullmatch(r"allow\s+[0-9A-Fa-f]{64}", line.partition("#")[0].strip())
+               for line in POLICY.read_text().splitlines()):
         raise ValueError("review and enroll a baseline policy first")
     print(WARNING, file=sys.stderr)
     if not sys.stdin.isatty() or input("Type ENABLE LOCKDOWN to confirm: ") != "ENABLE LOCKDOWN":
@@ -123,7 +125,8 @@ if __name__ == "__main__":
     if os.geteuid() != 0:
         parser.error("root privileges required")
     os.umask(0o077)
-    print(WARNING, file=sys.stderr)
+    if args.action == "install":
+        print(WARNING, file=sys.stderr)
     try:
         actions[args.action]()
     except (ValueError, EOFError, OSError, subprocess.CalledProcessError) as error:
