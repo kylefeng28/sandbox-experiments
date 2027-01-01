@@ -3,7 +3,9 @@
 import argparse
 from collections import defaultdict
 import fcntl
+import gzip
 import hashlib
+import shutil
 import os
 from pathlib import Path
 import re
@@ -119,6 +121,52 @@ def verify_manifest(args):
     return hashlib.sha256(public_key).hexdigest(), manifest_entries(data)
 
 
+def arch_evidence(package, keyring, allowed_keys):
+    """Verify a matching signed archive in a private snapshot before parsing."""
+    db = Path("/var/lib/pacman/local")
+    desc = next(p.read_text() for p in db.glob(f"{package}-*/desc")
+                if f"%NAME%\n{package}\n" in p.read_text())
+    version = desc.split("%VERSION%\n")[1].splitlines()[0]
+    arch = desc.split("%ARCH%\n")[1].splitlines()[0]
+    source = Path("/var/cache/pacman/pkg") / f"{package}-{version}-{arch}.pkg.tar.zst"
+    with tempfile.TemporaryDirectory() as td:
+        archive = Path(td) / "archive"
+        shutil.copyfile(source, archive)
+        signature = Path(td) / "archive.sig"
+        shutil.copyfile(str(source) + ".sig", signature)
+        gpg = ["/usr/bin/gpg", "--homedir", td, "--no-options", "--batch", "--no-autostart"]
+        subprocess.run(gpg + ["--import", keyring.resolve(strict=True)], check=True,
+                       stderr=subprocess.DEVNULL)
+        status = subprocess.check_output(
+            gpg + ["--status-fd", "1", "--verify", signature, archive], text=True,
+        )
+        records = [line.split() for line in status.splitlines() if line.startswith("[GNUPG:] ")]
+        valid = [r for r in records if r[1] == "VALIDSIG"]
+        rejected = {"EXPKEYSIG", "EXPSIG", "REVKEYSIG", "BADSIG", "ERRSIG", "KEYREVOKED"}
+        if len(valid) != 1 or any(r[1] in rejected for r in records):
+            raise ValueError(f"unacceptable OpenPGP signature for {package}")
+        primary = valid[0][-1]
+        if primary not in allowed_keys:
+            raise ValueError(f"unapproved OpenPGP publisher {primary}")
+        signer = hashlib.sha256(subprocess.check_output(gpg + ["--export", primary])).hexdigest()
+        tar = ["/usr/bin/bsdtar", "-xOf", archive]
+        info = subprocess.check_output(tar + [".PKGINFO"], text=True).splitlines()
+        if f"pkgname = {package}" not in info or f"pkgver = {version}" not in info or f"arch = {arch}" not in info:
+            raise ValueError(f"wrong package archive for {package}")
+        mtree = gzip.decompress(subprocess.check_output(tar + [".MTREE"]))
+        entries = {}
+        for line in mtree.splitlines():
+            if not line.startswith(b"./"):
+                continue
+            name, *fields = line.split()
+            name = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), name[1:])
+            for field in fields:
+                if field.startswith(b"sha256digest="):
+                    entries[os.fsdecode(name)] = field.partition(b"=")[2].decode("ascii")
+        print(f"{package} {version}: OpenPGP primary {primary}, policy ID {signer}")
+        return signer, entries
+
+
 def package_rules(package, files, signed, verify_only):
     rules = []
     if signed:
@@ -197,20 +245,27 @@ def main():
     parser.add_argument("--key", type=Path, help="pinned Cosign public key")
     parser.add_argument("--bundle", type=Path, help="detached Cosign bundle")
     parser.add_argument("--verify-only", action="store_true", help="enroll verified provenance without approvals")
+    parser.add_argument("--arch-keyring", type=Path, help="OpenPGP public keys for Arch cached packages")
+    parser.add_argument("--fingerprint", action="append", type=str.upper, help="trusted OpenPGP primary fingerprint, repeatable")
     args = parser.parse_args()
     cosign = (args.manifest, args.key, args.bundle)
     if any(cosign) and (args.local or not all(cosign)):
         parser.error("supply --manifest, --key and --bundle together without --local")
-    if args.verify_only and not all(cosign):
+    if args.arch_keyring or args.fingerprint:
+        if not args.arch_keyring or not args.fingerprint or args.local or any(cosign):
+            parser.error("use --arch-keyring and --fingerprint together and separately from other sources")
+        if not Path("/var/lib/pacman/local").is_dir():
+            parser.error("Arch verification requires an installed pacman database")
+    if args.verify_only and not (all(cosign) or args.arch_keyring):
         parser.error("--verify-only needs verified evidence")
-    if args.apply and not (args.local or all(cosign)):
+    if args.apply and not (args.local or all(cosign) or args.arch_keyring):
         parser.error("choose explicit --local or supply signed evidence")
     if args.apply and (os.geteuid() != 0 or not sys.stdin.isatty()):
         parser.error("--apply requires root and an interactive terminal")
     signed = verify_manifest(args) if all(cosign) else None
     if signed:
         print("Verified Cosign key SHA-256", signed[0])
-    elif args.apply:
+    elif args.local and args.apply:
         print("WARNING: Local exceptions bypass publisher checks for all accounts.")
     groups = inventory(args.package)
     pending = []
@@ -223,6 +278,12 @@ def main():
         print(name, sum(map(len, packages.values())), "executable files in", len(packages), "packages")
         print(" ".join(ascii(p) for p in sorted(packages)))
         if not args.apply:
+            if signed or args.arch_keyring:
+                for package, files in packages.items():
+                    if args.arch_keyring:
+                        signed = arch_evidence(package, args.arch_keyring, args.fingerprint)
+                    package_rules(package, files, signed, args.verify_only)
+                print("All selected files verified. No policy changes.")
             continue
         while True:
             answer = input("Enroll group? [y]es / [d]etails / [q]uit without saving / [N]o ").lower()
@@ -235,6 +296,8 @@ def main():
             return
         if answer == "y":
             for package, files in packages.items():
+                if args.arch_keyring:
+                    signed = arch_evidence(package, args.arch_keyring, args.fingerprint)
                 pending.extend(package_rules(package, files, signed, args.verify_only))
     if not matched:
         raise ValueError("no matching installed executables")
