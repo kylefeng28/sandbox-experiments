@@ -6,7 +6,7 @@
 use libc::fanotify_event_metadata as Metadata;
 use std::ffi::CString;
 use std::fs::File;
-use std::io::{self, ErrorKind, Read};
+use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -47,6 +47,67 @@ impl WriterMonitor {
 
     pub fn next_event(&mut self) -> io::Result<Event> {
         self.0.read()
+    }
+}
+
+/// A permission group. Closing its final descriptor releases pending
+/// requests as allowed. Do not rely on fanotify to fail closed on crashes.
+pub struct Enforcer(Group);
+
+#[derive(Debug)]
+#[must_use = "respond to each pending execution before dropping its file"]
+pub enum PermissionEvent {
+    Open { pid: i32, file: File },
+    Overflow,
+}
+
+impl Enforcer {
+    /// Immediately gate execution on the entire containing mount. Prepare
+    /// policy and any helper processes before registering this mark.
+    pub fn new(path: &Path) -> io::Result<Self> {
+        Group::new(path, libc::FAN_CLASS_CONTENT, libc::FAN_OPEN_EXEC_PERM).map(Self)
+    }
+
+    /// Block for one request. A shared reference lets a separate worker
+    /// respond while the reader waits. Treat read errors as fatal to the group.
+    pub fn next_event(&self) -> io::Result<PermissionEvent> {
+        match self.0.read()? {
+            Event::Open { pid, file } => Ok(PermissionEvent::Open { pid, file }),
+            Event::Overflow => Ok(PermissionEvent::Overflow),
+        }
+    }
+
+    /// Consume the original file exactly once, including on policy errors.
+    /// The kernel identifies a pending event by this descriptor number, so a
+    /// clone is not interchangeable. On failure tear down the group rather
+    /// than reusing an fd number which may still identify a pending request.
+    pub fn respond(&self, file: File, allow: bool) -> io::Result<()> {
+        let verdict = if allow {
+            libc::FAN_ALLOW
+        } else {
+            libc::FAN_DENY
+        };
+        // struct fanotify_response consists of a native s32 and a native u32.
+        const _: () = assert!(size_of::<libc::fanotify_response>() == 8);
+        let mut bytes = [0; 8];
+        bytes[..4].copy_from_slice(&file.as_raw_fd().to_ne_bytes());
+        bytes[4..].copy_from_slice(&verdict.to_ne_bytes());
+
+        // A response is a single kernel record. Never send a partial tail
+        // as another response. EINTR before any transfer is retryable.
+        loop {
+            match (&self.0.group).write(&bytes) {
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+                Ok(n) if n == bytes.len() => return Ok(()),
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        ErrorKind::WriteZero,
+                        "short fanotify response",
+                    ));
+                }
+            }
+        }
     }
 }
 
@@ -159,6 +220,52 @@ mod tests {
             super::decode(libc::FAN_CLOSE_WRITE, header, file()),
             Ok(Event::Open { pid: 1234, .. })
         ));
+    }
+
+    #[test]
+    fn permission_masks_are_separate_from_notification_masks() {
+        let file = || Some(File::open("/dev/null").unwrap());
+        let permission = libc::FAN_OPEN_EXEC_PERM;
+        assert!(decode(header(permission), file()).is_err());
+        assert!(super::decode(permission, header(libc::FAN_OPEN_EXEC), file()).is_err());
+        assert!(matches!(
+            super::decode(permission, header(permission), file()),
+            Ok(Event::Open { pid: 1234, .. })
+        ));
+        assert!(matches!(
+            super::decode(permission, header(libc::FAN_Q_OVERFLOW), None),
+            Ok(Event::Overflow)
+        ));
+    }
+
+    #[test]
+    fn permission_response_has_original_fd_and_exact_verdict() {
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+        let (sender, mut receiver) = UnixStream::pair().unwrap();
+        let enforcer = Enforcer(Group {
+            group: File::from(OwnedFd::from(sender)),
+            mask: libc::FAN_OPEN_EXEC_PERM,
+        });
+        for (allow, expected) in [(true, libc::FAN_ALLOW), (false, libc::FAN_DENY)] {
+            let file = File::open("/dev/null").unwrap();
+            let fd = file.as_raw_fd();
+            enforcer.respond(file, allow).unwrap();
+            let mut record = [0; 8];
+            receiver.read_exact(&mut record).unwrap();
+            assert_eq!(record[..4], fd.to_ne_bytes());
+            assert_eq!(record[4..], expected.to_ne_bytes());
+        }
+    }
+
+    #[test]
+    fn permission_response_propagates_write_failure() {
+        let enforcer = Enforcer(Group {
+            group: File::open("/dev/null").unwrap(),
+            mask: libc::FAN_OPEN_EXEC_PERM,
+        });
+        let file = File::open("/dev/null").unwrap();
+        assert!(enforcer.respond(file, false).is_err());
     }
 
     fn header(mask: u64) -> Metadata {
