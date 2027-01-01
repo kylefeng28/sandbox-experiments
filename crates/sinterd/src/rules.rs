@@ -13,6 +13,7 @@ pub const SAVED: &str = "/etc/sinter/approvals";
 pub struct Rules {
     pub allow: HashSet<Hash>,
     pub deny: HashSet<Hash>,
+    pub standalone: HashSet<(u32, Hash)>,
     publishers: HashSet<String>,
     verified: HashMap<Hash, String>,
     approvals: HashMap<Hash, Vec<(String, Scope)>>,
@@ -86,6 +87,9 @@ impl Rules {
                     .entry(hash(d)?)
                     .or_default()
                     .push((signer(p)?, Scope::System)),
+                ["user-hash", uid, d] if saved => {
+                    self.standalone.insert((account(uid)?, hash(d)?));
+                }
                 ["user", uid, p, d] if saved => self
                     .approvals
                     .entry(hash(d)?)
@@ -107,6 +111,9 @@ impl Rules {
         Ok(())
     }
 
+    pub fn has_provenance(&self, d: &Hash) -> bool {
+        self.verified.contains_key(d)
+    }
     pub fn publisher(&self, d: &Hash) -> Option<&str> {
         self.verified
             .get(d)
@@ -166,6 +173,17 @@ mod tests {
         r.parse(&format!("deny {d}"), false).unwrap();
         assert!(!r.has_baseline());
         assert!(r.parse(&format!("verified {d} {d}"), false).is_err());
+    }
+    #[test]
+    fn standalone_grants_are_not_bootstrap_or_signed_approvals() {
+        let mut rules = Rules::default();
+        let d = "00".repeat(32);
+        rules.parse(&format!("user-hash 1000 {d}"), true).unwrap();
+        assert!(rules.standalone.contains(&(1000, [0; 32])));
+        assert!(!rules.standalone.contains(&(1001, [0; 32])));
+        assert!(!rules.has_baseline());
+        assert!(rules.approvals(&[0; 32]).is_empty());
+        assert!(rules.parse(&format!("user-hash 0 {d}"), true).is_err());
     }
     #[test]
     fn saved_decisions_cannot_create_administrator_rules() {

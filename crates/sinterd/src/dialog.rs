@@ -60,6 +60,23 @@ fn exchange(mut stream: UnixStream, uid: u32, request: &str) -> io::Result<Answe
 pub fn ask(uid: u32, pid: i32, publisher: &str, digest: Hash, file: &File) -> io::Result<Answer> {
     let path = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
     let request=json!({"path":path.to_string_lossy(),"pid":pid,"uid":uid,"publisher":publisher,"sha256":hex::encode(digest)}).to_string();
+    exchange(connect(uid)?, uid, &request)
+}
+
+pub fn ready(uid: u32) -> io::Result<bool> {
+    let mut stream = connect(uid)?;
+    if peer(&stream)? != uid {
+        return Ok(false);
+    }
+    stream.set_write_timeout(Some(Duration::from_secs(1)))?;
+    stream.set_read_timeout(Some(Duration::from_secs(1)))?;
+    writeln!(stream, "{}", json!({"uid":uid,"probe":true}))?;
+    let mut answer = [0];
+    stream.read_exact(&mut answer)?;
+    Ok(answer[0] == b'R')
+}
+
+fn connect(uid: u32) -> io::Result<UnixStream> {
     // A stalled agent can fill its listen backlog. Never wait for a slot.
     let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
     socket.set_nonblocking(true)?;
@@ -68,7 +85,7 @@ pub fn ask(uid: u32, pid: i32, publisher: &str, digest: Hash, file: &File) -> io
     ))?)?;
     socket.set_nonblocking(false)?;
     let stream = UnixStream::from(std::os::fd::OwnedFd::from(socket));
-    exchange(stream, uid, &request)
+    Ok(stream)
 }
 
 pub fn save(uid: u32, publisher: &str, digest: Hash) -> io::Result<()> {
@@ -79,7 +96,12 @@ pub fn save(uid: u32, publisher: &str, digest: Hash) -> io::Result<()> {
         .custom_flags(libc::O_NOFOLLOW)
         .mode(0o600)
         .open(SAVED)?;
-    file.write_all(format!("user {uid} {publisher} {}\n", hex::encode(digest)).as_bytes())?;
+    let record = if publisher.is_empty() {
+        format!("user-hash {uid} {}\n", hex::encode(digest))
+    } else {
+        format!("user {uid} {publisher} {}\n", hex::encode(digest))
+    };
+    file.write_all(record.as_bytes())?;
     file.sync_all()
 }
 

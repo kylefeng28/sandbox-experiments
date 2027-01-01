@@ -1,5 +1,5 @@
 [Unit]
-Description=Sinter execution monitor with opt-in lockdown
+Description=Sinter execution monitor with opt-in standalone approvals
 After=local-fs.target
 RequiresMountsFor=/usr/local/bin /var/lib /etc/sinter
 

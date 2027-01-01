@@ -18,17 +18,17 @@ fn uuid(value: &str) -> bool {
 // Both records contain the installation nonce followed by a boot ID. The
 // installation and confirmation must come from different boots. Consent
 // remains valid on later boots until explicitly revoked or reinstalled.
-fn authorized(current: &str, installed: &str, confirmed: &str) -> bool {
-    let Some((nonce, initial)) = installed.split_once(' ') else {
-        return false;
-    };
-    let Some((approval, observed)) = confirmed.split_once(' ') else {
-        return false;
-    };
-    [nonce, initial, observed, current].into_iter().all(uuid)
+fn authorized(current: &str, installed: &str, confirmed: &str) -> Option<u32> {
+    let (nonce, initial) = installed.split_once(' ')?;
+    // Legacy confirmations carried no client mode or account. Never reuse one.
+    let (uid, record) = confirmed.strip_prefix("standalone ")?.split_once(' ')?;
+    let user = crate::rules::account(uid).ok()?;
+    let (approval, observed) = record.split_once(' ')?;
+    ([nonce, initial, observed, current].into_iter().all(uuid)
         && nonce == approval
         && initial != observed
-        && initial != current
+        && initial != current)
+        .then_some(user)
 }
 
 fn read_record(path: &Path) -> io::Result<String> {
@@ -37,7 +37,7 @@ fn read_record(path: &Path) -> io::Result<String> {
         || info.uid() != 0
         || info.mode() & 0o7777 != 0o600
         || info.nlink() != 1
-        || info.len() != 74
+        || info.len() > 128
     {
         return Err(io::Error::other("unsafe or malformed service record"));
     }
@@ -48,7 +48,7 @@ fn read_record(path: &Path) -> io::Result<String> {
     Ok(value)
 }
 
-fn check() -> io::Result<bool> {
+fn check() -> io::Result<Option<u32>> {
     let state = Path::new(STATE);
     // Walk from root down, rejecting symlinks and writable ancestors before
     // accessing anything inside. Only root may replace the checked records.
@@ -73,16 +73,16 @@ fn check() -> io::Result<bool> {
 }
 
 /// Any failure must leave the system able to boot and log in.
-pub fn service_should_enforce() -> bool {
+pub fn standalone_uid() -> Option<u32> {
     match check() {
-        Ok(true) => return true,
-        Ok(false) => eprintln!("sinterd: service approval invalid or reboot still required"),
+        Ok(Some(uid)) => return Some(uid),
+        Ok(None) => eprintln!("sinterd: service approval invalid or reboot still required"),
         Err(error) => eprintln!("sinterd: service approval unavailable ({error})"),
     }
     eprintln!(
         "sinterd: monitoring only. Reboot, review login and recovery coverage, then explicitly confirm before enabling blocking."
     );
-    false
+    None
 }
 
 #[cfg(test)]
@@ -94,21 +94,28 @@ mod tests {
     const C: &str = "cccccccc-cccc-cccc-cccc-cccccccccccc";
 
     #[test]
-    fn requires_reboot_and_explicit_consent_for_this_install() {
+    fn requires_reboot_and_mode_specific_consent_for_this_install() {
         let installed = format!("{C} {A}");
-        let confirmed = format!("{C} {B}");
-        assert!(!authorized(A, &installed, &confirmed));
-        assert!(!authorized(B, &installed, ""));
-        assert!(!authorized(B, &installed, &installed));
-        assert!(!authorized(B, &format!("{A} {A}"), &confirmed));
-        assert!(authorized(B, &installed, &confirmed));
-        assert!(authorized(C, &installed, &confirmed));
+        let confirmed = format!("standalone 1000 {C} {B}");
+        assert_eq!(authorized(A, &installed, &confirmed), None);
+        assert_eq!(authorized(B, &installed, &confirmed), Some(1000));
+        assert_eq!(authorized(C, &installed, &confirmed), Some(1000));
+        assert_eq!(authorized(B, &format!("{A} {A}"), &confirmed), None);
+        for bad in [
+            String::new(),
+            format!("{C} {B}"),
+            format!("standalone 1000 {C} {A}"),
+            format!("standalone 0 {C} {B}"),
+            format!("lockdown 1000 {C} {B}"),
+            format!("{confirmed} extra"),
+        ] {
+            assert_eq!(authorized(B, &installed, &bad), None);
+        }
     }
-
     #[test]
     fn rejects_corruption_in_any_record() {
         let installed = format!("{C} {A}");
-        let confirmed = format!("{C} {B}");
+        let confirmed = format!("standalone 1000 {C} {B}");
         for bad in [
             "",
             "garbage",
@@ -116,9 +123,12 @@ mod tests {
             "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
             "x\n",
         ] {
-            assert!(!authorized(bad, &installed, &confirmed));
-            assert!(!authorized(B, &format!("{C} {bad}"), &confirmed));
-            assert!(!authorized(B, &installed, &format!("{C} {bad}")));
+            assert_eq!(authorized(bad, &installed, &confirmed), None);
+            assert_eq!(authorized(B, &format!("{C} {bad}"), &confirmed), None);
+            assert_eq!(
+                authorized(B, &installed, &format!("standalone 1000 {C} {bad}")),
+                None
+            );
         }
     }
 }

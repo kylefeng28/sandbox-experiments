@@ -30,6 +30,21 @@ impl Monitor {
         Group::new(path, libc::FAN_CLASS_NOTIF, libc::FAN_OPEN_EXEC).map(Self)
     }
 
+    /// Let a service periodically check for its desktop agent on an idle mount.
+    pub fn ready_within_second(&self) -> io::Result<bool> {
+        let mut fd = libc::pollfd {
+            fd: self.0.group.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one initialized descriptor remains valid for the call.
+        match unsafe { libc::poll(&mut fd, 1, 1000) } {
+            -1 => Err(io::Error::last_os_error()),
+            0 => Ok(false),
+            _ if fd.revents & libc::POLLIN != 0 => Ok(true),
+            _ => Err(io::Error::other("monitor descriptor unavailable")),
+        }
+    }
     pub fn next_event(&mut self) -> io::Result<Event> {
         self.0.read()
     }

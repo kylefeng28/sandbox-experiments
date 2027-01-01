@@ -3,6 +3,7 @@ mod builds;
 mod dialog;
 mod enforce;
 mod rules;
+use enforce::Client;
 use sinter_fanotify::{Event, Monitor};
 use sinter_measure::measure;
 use serde_json::{Value, json};
@@ -15,13 +16,14 @@ const USAGE: &str = "Usage: sinterd inspect FILE
        sinterd check-policy
        sinterd monitor MOUNT_PATH
        sinterd lockdown MOUNT_PATH
+       sinterd standalone MOUNT_PATH UID
        sinterd interactive MOUNT_PATH UID
        sinterd developer MOUNT_PATH UID
        sinterd service MOUNT_PATH
 
 Each mount command covers the entire containing mount.
-Monitor only observes. Lockdown, interactive and developer block immediately.
-Service requires a reboot and explicit confirmation before lockdown.";
+Monitor only observes. Lockdown, standalone, interactive and developer block immediately.
+Service monitors until reboot, standalone confirmation and desktop readiness.";
 
 fn audit(event: Event) -> Value {
     match event {
@@ -42,13 +44,30 @@ fn audit(event: Event) -> Value {
     }
 }
 
+fn log_observation(event: Event, rules: Option<&rules::Rules>) -> io::Result<()> {
+    let mut record = audit(event);
+    if let Some(digest) = record["sha256"]
+        .as_str()
+        .and_then(|v| hex::decode(v).ok())
+        .and_then(|v| rules::Hash::try_from(v).ok())
+    {
+        record["system_policy"] = json!(match rules {
+            Some(r) if r.deny.contains(&digest) => "blocked",
+            Some(r) if r.system_approved(&digest) => "approved",
+            Some(_) => "unknown",
+            None => "unavailable",
+        });
+    }
+    let mut out = io::stdout().lock();
+    writeln!(out, "{record}")?;
+    out.flush()
+}
+
 fn monitor(path: &Path) -> io::Result<()> {
+    let rules = rules::Rules::load().ok();
     let mut monitor = Monitor::new(path)?;
     loop {
-        let record = audit(monitor.next_event()?);
-        let mut out = io::stdout().lock();
-        writeln!(out, "{record}")?;
-        out.flush()?;
+        log_observation(monitor.next_event()?, rules.as_ref())?
     }
 }
 
@@ -79,17 +98,20 @@ fn run() -> io::Result<()> {
         (Some("monitor"), Some(path), None) => monitor(Path::new(&path)),
         (Some("service"), Some(path), None) => enforce::service(Path::new(&path)),
         (Some("lockdown"), Some(path), None) => {
-            enforce::run(Path::new(&path), rules::Rules::load()?, None, None)
+            enforce::run(Path::new(&path), rules::Rules::load()?, Client::Lockdown)
         }
-        (Some(mode @ ("interactive" | "developer")), Some(path), Some(user))
+        (Some(mode @ ("standalone" | "interactive" | "developer")), Some(path), Some(user))
             if args.next().is_none() =>
         {
             let uid = rules::account(user.to_str().unwrap_or(""))?;
             enforce::run(
                 Path::new(&path),
                 rules::Rules::load()?,
-                (mode == "interactive").then_some(uid),
-                (mode == "developer").then_some(uid),
+                match mode {
+                    "standalone" => Client::Standalone(uid),
+                    "interactive" => Client::Interactive(uid),
+                    _ => Client::Developer(uid),
+                },
             )
         }
         _ => Err(io::Error::new(io::ErrorKind::InvalidInput, USAGE)),

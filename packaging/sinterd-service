@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Install the service and explicitly authorize lockdown after a monitored reboot."""
+"""Install the service and explicitly authorize standalone mode after a monitored reboot."""
 import argparse
 import os
 import re
@@ -59,12 +59,18 @@ def boot_id():
     return value
 
 
+def managed_unit():
+    source = Path(__file__).resolve().with_name(UNIT.name).read_bytes()
+    legacy = source.replace(b"opt-in standalone approvals", b"opt-in lockdown")
+    return not UNIT.is_symlink() and UNIT.read_bytes() in (source, legacy)
+
+
 def install():
     check_path(BINARY)
     if not os.access(BINARY, os.X_OK):
         raise ValueError(f"install an executable at {BINARY} first")
     source = Path(__file__).resolve().with_name(UNIT.name).read_bytes()
-    if UNIT.is_symlink() or (UNIT.exists() and UNIT.read_bytes() != source):
+    if UNIT.is_symlink() or (UNIT.exists() and not managed_unit()):
         raise ValueError(f"refusing to overwrite a different unit at {UNIT}")
     check_state(create=True)
     (STATE / "confirmed").unlink(missing_ok=True)
@@ -76,7 +82,7 @@ def install():
     print("Monitoring only. Reboot and test a complete login before confirmation.")
 
 
-def confirm():
+def confirm(uid=None):
     check_state()
     installed = STATE / "installed"
     check_path(installed, mode=0o600)
@@ -85,18 +91,24 @@ def confirm():
     if str(uuid.UUID(nonce)) != nonce or str(uuid.UUID(initial)) != initial:
         raise ValueError("invalid installation record")
     if initial == current:
-        raise ValueError("reboot required before confirming lockdown")
+        raise ValueError("reboot required before confirming standalone mode")
+    uid = uid if uid is not None else int(os.environ.get("SUDO_UID", "0"))
+    if not 0 < uid < 2**32 - 1:
+        raise ValueError("specify the desktop account using confirm --uid NUMBER")
     systemctl("is-active", "--quiet")
     check_path(POLICY)
     if not any(re.fullmatch(r"(?:allow|approve\s+[0-9A-Fa-f]{64})\s+[0-9A-Fa-f]{64}", line.partition("#")[0].strip())
                for line in POLICY.read_text().splitlines()):
         raise ValueError("review and enroll a baseline policy first")
+    check_path(BINARY)
     subprocess.run([str(BINARY), "check-policy"], check=True)
     print(WARNING, file=sys.stderr)
-    if not sys.stdin.isatty() or input("Type ENABLE LOCKDOWN to confirm: ") != "ENABLE LOCKDOWN":
+    print(f"Standalone will monitor until the dialog agent for UID {uid} is ready. "
+          "After activation, unknown launches without an eligible prompt can be denied.")
+    if not sys.stdin.isatty() or input("Type ENABLE STANDALONE to confirm: ") != "ENABLE STANDALONE":
         raise ValueError("confirmation cancelled")
-    replace(STATE / "confirmed", f"{nonce} {current}\n".encode())
-    print("Lockdown requested on next start, including automatic restarts and reboots.")
+    replace(STATE / "confirmed", f"standalone {uid} {nonce} {current}\n".encode())
+    print("Standalone requested on next start, including automatic restarts and reboots.")
 
 
 def monitor():
@@ -107,7 +119,7 @@ def monitor():
 
 
 def uninstall():
-    if UNIT.is_symlink() or UNIT.read_bytes() != Path(__file__).resolve().with_name(UNIT.name).read_bytes():
+    if not managed_unit():
         raise ValueError(f"refusing to remove a different unit at {UNIT}")
     check_state()
     (STATE / "confirmed").unlink(missing_ok=True)
@@ -122,13 +134,19 @@ if __name__ == "__main__":
     actions = {"install": install, "confirm": confirm, "monitor": monitor, "uninstall": uninstall}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=actions)
+    parser.add_argument("--uid", type=int, help="desktop UID for confirm (defaults to invoking sudo user)")
     args = parser.parse_args()
+    if args.uid is not None and args.action != "confirm":
+        parser.error("--uid is only valid for confirm")
     if os.geteuid() != 0:
         parser.error("root privileges required")
     os.umask(0o077)
     if args.action == "install":
         print(WARNING, file=sys.stderr)
     try:
-        actions[args.action]()
+        if args.action == "confirm":
+            confirm(args.uid)
+        else:
+            actions[args.action]()
     except (ValueError, EOFError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"sinterd-service: {error}")

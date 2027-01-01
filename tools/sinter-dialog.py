@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """Run as the selected desktop user before starting interactive enforcement."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,8 @@ import struct
 
 import gi
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
 
 
 def show(conn, data):
@@ -26,7 +28,8 @@ def show(conn, data):
     if len(name) > 420:
         name = name[:200] + " … " + name[-200:]
     for text in [name, f'Account {data["uid"]}    Requesting PID {data["pid"]}',
-                 'Verified publisher key SHA-256', data["publisher"],
+                 'Verified publisher key SHA-256' if data['publisher'] else 'Unknown publisher',
+                 data['publisher'] or 'No verified signature. Only allow code you trust.',
                  'Executable SHA-256', data["sha256"],
                  'Always allow saves this exact version for your account.']:
         label = Gtk.Label(label=text, xalign=0, selectable=True, wrap=True, max_width_chars=68)
@@ -68,7 +71,11 @@ def accept(server, _condition):
             data = json.loads(stream.readline(32768))
         if data["uid"] != os.getuid():
             raise ValueError("wrong account")
-        show(conn, data)
+        if data.get("probe"):
+            conn.sendall(b"R")
+            conn.close()
+        else:
+            show(conn, data)
     except (OSError, ValueError, KeyError, TypeError):
         conn.close()
     return True
@@ -77,9 +84,15 @@ def accept(server, _condition):
 if __name__ == "__main__":
     if not os.getuid():
         raise SystemExit("Run as your desktop user, without sudo")
-    Gtk.init()
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
+        raise SystemExit("No graphical display available")
     path = Path(f"/run/user/{os.getuid()}/sinterd.sock")
     os.umask(0o077)
+    # Only clean up a stale socket after excluding other agent instances.
+    lock = path.with_suffix(".lock").open("a")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if path.is_socket():
+        path.unlink()
     with socket.socket(socket.AF_UNIX) as server:
         server.bind(str(path))
         try:

@@ -47,30 +47,38 @@ class ServiceTest(unittest.TestCase):
 
     def confirm(self, answer):
         with patch("sys.stdin.isatty", return_value=True), patch("builtins.input", return_value=answer):
-            self.helper["confirm"]()
+            self.helper["confirm"](1000)
 
     def test_reboot_and_manual_confirmation(self):
         with self.assertRaisesRegex(ValueError, "reboot required"):
-            self.confirm("ENABLE LOCKDOWN")
+            self.confirm("ENABLE STANDALONE")
         self.reboot()
         self.assertFalse(self.confirmed.exists())
         with self.assertRaisesRegex(ValueError, "cancelled"):
             self.confirm("no")
         self.assertFalse(self.confirmed.exists())
-        self.confirm("ENABLE LOCKDOWN")
+        self.confirm("ENABLE STANDALONE")
         nonce = (self.state / "installed").read_text().split()[0]
-        self.assertEqual(self.confirmed.read_text(), f"{nonce} {self.boot.read_text()}")
+        self.assertEqual(self.confirmed.read_text(), f"standalone 1000 {nonce} {self.boot.read_text()}")
         self.assertEqual(self.confirmed.stat().st_mode & 0o777, 0o600)
         self.helper["monitor"]()
         self.assertFalse(self.confirmed.exists())
 
+    def test_no_legacy_consent_or_root_desktop(self):
+        self.reboot()
+        with self.assertRaisesRegex(ValueError, "cancelled"):
+            self.confirm("ENABLE LOCKDOWN")
+        with self.assertRaisesRegex(ValueError, "desktop account"):
+            self.helper["confirm"](0)
+        self.assertFalse(self.confirmed.exists())
+
     def test_reinstall_and_uninstall(self):
         self.reboot()
-        self.confirm("ENABLE LOCKDOWN")
+        self.confirm("ENABLE STANDALONE")
         self.helper["install"]()
         self.assertFalse(self.confirmed.exists())
         with self.assertRaisesRegex(ValueError, "reboot required"):
-            self.confirm("ENABLE LOCKDOWN")
+            self.confirm("ENABLE STANDALONE")
         self.helper["uninstall"]()
         self.assertFalse(self.unit.exists())
         self.assertTrue(self.binary.exists())
@@ -80,10 +88,10 @@ class ServiceTest(unittest.TestCase):
         self.reboot()
         self.policy.write_text("# no entries\n")
         with self.assertRaisesRegex(ValueError, "baseline"):
-            self.confirm("ENABLE LOCKDOWN")
+            self.confirm("ENABLE STANDALONE")
         (self.state / "installed").chmod(0o666)
         with self.assertRaisesRegex(ValueError, "unsafe"):
-            self.confirm("ENABLE LOCKDOWN")
+            self.confirm("ENABLE STANDALONE")
         self.assertFalse(self.confirmed.exists())
 
 

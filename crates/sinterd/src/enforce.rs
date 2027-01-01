@@ -4,7 +4,7 @@ use crate::{
     dialog::{self, Answer},
     rules::{Hash, Rules},
 };
-use sinter_fanotify::{Enforcer, PermissionEvent};
+use sinter_fanotify::{Enforcer, Monitor, PermissionEvent};
 use sinter_measure::measure;
 use sinter_policy::{Decision, Mode, Request, evaluate_with_compilers};
 use serde_json::json;
@@ -20,13 +20,39 @@ use std::{
     thread,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Client {
+    Lockdown,
+    Standalone(u32),
+    Interactive(u32),
+    Developer(u32),
+}
+
 pub fn service(path: &Path) -> io::Result<()> {
-    if boot::service_should_enforce() {
-        match Rules::load() {
-            Ok(rules) if rules.has_baseline() => {
-                return run(path, rules, None, None);
+    let Some(user) = boot::standalone_uid() else {
+        return crate::monitor(path);
+    };
+    eprintln!("sinterd: monitor mode until the standalone desktop agent for UID {user} responds");
+    let mut monitor = Monitor::new(path)?;
+    let baseline = Rules::load().ok();
+    let mut next_probe = std::time::Instant::now();
+    loop {
+        if std::time::Instant::now() >= next_probe {
+            if dialog::ready(user).unwrap_or(false) {
+                break;
             }
-            Ok(_) => eprintln!("sinterd: missing bootstrap allow rules, monitoring only"),
+            next_probe = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        }
+        if monitor.ready_within_second()? {
+            crate::log_observation(monitor.next_event()?, baseline.as_ref())?;
+        }
+    }
+    drop(monitor);
+    // Consent or policy may have changed while the machine was at the greeter.
+    if boot::standalone_uid() == Some(user) {
+        match Rules::load() {
+            Ok(rules) if rules.has_baseline() => return run(path, rules, Client::Standalone(user)),
+            Ok(_) => eprintln!("sinterd: missing bootstrap rules, monitoring only"),
             Err(e) => eprintln!("sinterd: cannot load policy ({e}), monitoring only"),
         }
     }
@@ -75,7 +101,7 @@ fn ordinary(file: &File) -> bool {
 
 struct State {
     rules: Rules,
-    interactive: Option<u32>,
+    client: Client,
     builds: Option<Builds>,
     saved: Mutex<Vec<(u32, String, Hash)>>,
     prompting: AtomicBool,
@@ -95,26 +121,27 @@ impl State {
             return (true, "local_exception");
         }
         let publisher = r.publisher(&digest);
+        // Removing a publisher from the trust set must not turn its known
+        // digests into unsigned candidates for standalone prompts.
+        if publisher.is_none() && r.has_provenance(&digest) {
+            return (false, "inactive_publisher");
+        }
+        let mode = match self.client {
+            Client::Standalone(uid) if account == Some(uid) => Mode::Standalone,
+            Client::Interactive(uid) if account == Some(uid) => Mode::Interactive,
+            _ => Mode::Lockdown,
+        };
         let request = Request {
             block: None,
             sha256: Some(digest),
             trusted_publisher: publisher,
             uid: account.unwrap_or(0),
-            can_prompt: account.is_some() && account == self.interactive,
+            can_prompt: matches!(mode, Mode::Standalone | Mode::Interactive),
         };
         let output = account.and_then(|user| self.builds.as_ref()?.lookup(file, user, digest));
         let approvals = r.approvals(&digest);
-        match evaluate_with_compilers(
-            if request.can_prompt {
-                Mode::Interactive
-            } else {
-                Mode::Lockdown
-            },
-            &request,
-            &approvals,
-            &r.compilers,
-            output,
-        ) {
+        let decision = evaluate_with_compilers(mode, &request, &approvals, &r.compilers, output);
+        match decision {
             Decision::Allow => {
                 if let (Some(builds), Some(user)) = (&self.builds, account) {
                     builds.launch(pid, user, digest, file);
@@ -124,8 +151,18 @@ impl State {
             Decision::AllowCompilerOutput => return (true, "developer_build"),
             _ => (),
         }
-        let (Some(user), Some(signer)) = (account, publisher) else {
+        let Some(user) = account else {
             return (false, "unapproved");
+        };
+        let signer = match publisher {
+            Some(key) => key,
+            None if mode == Mode::Standalone => {
+                if r.standalone.contains(&(user, digest)) {
+                    return (true, "standalone_saved");
+                }
+                ""
+            }
+            None => return (false, "unapproved"),
         };
         if self
             .saved
@@ -136,7 +173,7 @@ impl State {
         {
             return (true, "saved");
         }
-        if !request.can_prompt || self.prompting.swap(true, Ordering::AcqRel) {
+        if decision != Decision::Prompt || self.prompting.swap(true, Ordering::AcqRel) {
             return (false, "no_prompt");
         }
         let answer = dialog::ask(user, pid, signer, digest, file).unwrap_or(Answer::No);
@@ -164,24 +201,20 @@ impl State {
     }
 }
 
-pub fn run(
-    path: &Path,
-    rules: Rules,
-    interactive: Option<u32>,
-    developer: Option<u32>,
-) -> io::Result<()> {
-    let builds = developer
-        .map(|user| Builds::start(path, user, &rules))
-        .transpose()?;
+pub fn run(path: &Path, rules: Rules, client: Client) -> io::Result<()> {
+    let builds = match client {
+        Client::Developer(uid) => Some(Builds::start(path, uid, &rules)?),
+        _ => None,
+    };
     let state = Arc::new(State {
         rules,
-        interactive,
+        client,
         builds,
         saved: Mutex::default(),
         prompting: AtomicBool::new(false),
     });
     eprintln!(
-        "WARNING: enforcing on the entire mount containing {path:?}. Missing rules may prevent login or recovery."
+        "WARNING: {client:?} enforcing on the entire mount containing {path:?}. Missing rules may prevent login or recovery."
     );
     let group = Arc::new(Enforcer::new(path)?);
     let (send, recv) = std::sync::mpsc::sync_channel::<(i32, File)>(64);
@@ -243,7 +276,7 @@ mod tests {
             .unwrap();
         let mut state = State {
             rules,
-            interactive: None,
+            client: Client::Lockdown,
             builds: None,
             saved: Mutex::default(),
             prompting: AtomicBool::new(false),

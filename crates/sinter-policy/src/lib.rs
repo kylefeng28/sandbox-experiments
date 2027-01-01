@@ -10,6 +10,8 @@ pub enum Mode {
     Monitor,
     Lockdown,
     Interactive,
+    /// Permit prompts for previously unseen hashes, even without a publisher.
+    Standalone,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +125,9 @@ pub fn evaluate_with_compilers(
     }
 
     let Some(signer) = request.trusted_publisher.filter(|id| !id.trim().is_empty()) else {
+        if mode == Mode::Standalone && request.can_prompt && request.trusted_publisher.is_none() {
+            return Decision::Prompt;
+        }
         return deny(Denial::UntrustedPublisher);
     };
 
@@ -133,7 +138,7 @@ pub fn evaluate_with_compilers(
     }) {
         return Decision::Allow;
     }
-    if mode == Mode::Interactive && request.can_prompt {
+    if matches!(mode, Mode::Interactive | Mode::Standalone) && request.can_prompt {
         return Decision::Prompt;
     }
     deny(Denial::MissingApproval)
@@ -143,6 +148,29 @@ pub fn evaluate_with_compilers(
 mod tests {
     use super::*;
 
+    #[test]
+    fn standalone_prompts_for_unknown_hashes_only_when_eligible() {
+        let mut request = Request {
+            trusted_publisher: None,
+            ..REQUEST
+        };
+        assert_eq!(evaluate(Mode::Standalone, &request, &[]), Decision::Prompt);
+        assert_eq!(
+            evaluate(Mode::Lockdown, &request, &[]),
+            Decision::Deny(Denial::UntrustedPublisher)
+        );
+        request.block = Some(Block::Administrator);
+        assert_eq!(
+            evaluate(Mode::Standalone, &request, &[]),
+            Decision::Deny(Denial::Blocked(Block::Administrator))
+        );
+        request.block = None;
+        request.can_prompt = false;
+        assert_eq!(
+            evaluate(Mode::Standalone, &request, &[]),
+            Decision::Deny(Denial::UntrustedPublisher)
+        );
+    }
     const REQUEST: Request<'static> = Request {
         block: None,
         sha256: Some([42; 32]),
