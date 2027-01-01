@@ -54,9 +54,10 @@ On Ubuntu use the corresponding Ubuntu archive keyring. This mode uses GnuPG, dp
 
 ### Signed manifest for any supported distro
 
-[Cosign blob signing](https://docs.sigstore.dev/cosign/signing/signing_with_blobs/) produces a separate bundle. It leaves installed executables unchanged. Use a trusted build or provisioning system to prepare a UTF-8 manifest in ordinary sha256sum format, with a lowercase digest, two spaces and an absolute path per line. Cover every selected file. Sign the manifest on that trusted system. Check your signing configuration for public transparency log submission before signing.
+[Cosign blob signing](https://docs.sigstore.dev/cosign/signing/signing_with_blobs/) produces a separate bundle. It leaves installed executables unchanged. Use a trusted build or provisioning system to prepare a UTF-8 manifest in ordinary sha256sum format, with a lowercase digest, two spaces and an absolute path per line. The export command hashes each selected path on the reference host and refuses to overwrite an existing manifest. Review and sign the manifest on that trusted system. Check your signing configuration for public transparency log submission before signing.
 
 ```sh
+python3 -I tools/enroll.py --package coreutils --export-manifest manifest.sha256
 cosign sign-blob --key cosign.key --bundle manifest.sigstore manifest.sha256
 ```
 

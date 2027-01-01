@@ -18,6 +18,16 @@ class EnrollmentTests(unittest.TestCase):
         )
         self.assertEqual(enroll.group("libc6:amd64"), "core")
 
+    @patch("enroll.measure", return_value="a" * 64)
+    def test_manifest_export_deduplicates_without_overwriting(self, _):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "manifest"
+            paths = [Path("/usr/bin/true"), Path("/usr/bin/true")]
+            enroll.export_manifest(out, paths)
+            self.assertEqual(enroll.manifest_entries(out.read_bytes()), {"/usr/bin/true": "a" * 64})
+            with self.assertRaises(FileExistsError):
+                enroll.export_manifest(out, paths)
+
     def test_manifest(self):
         digest = "a" * 64
         row = f"{digest}  /usr/bin/a b\n".encode()

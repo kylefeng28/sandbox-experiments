@@ -46,7 +46,7 @@ def installed():
             yield name, ["/" + p for p in paths.splitlines() if not p.endswith("/")]
     else:
         output = subprocess.check_output(
-            ["/usr/bin/dpkg-query", "-W", "-f=${binary:Package}\\t${db:Status-Status}\\n"],
+            ["/usr/bin/dpkg-query", "-W", "--showformat=${binary:Package}\\t${db:Status-Status}\\n"],
             text=True,
         )
         for row in output.splitlines():
@@ -110,6 +110,19 @@ def manifest_entries(data):
     return entries
 
 
+def export_manifest(path, files):
+    lines = []
+    for item in sorted(set(files)):
+        name = str(item)
+        if len(name.splitlines()) != 1 or name.endswith(("\n", "\r")) or "\\" in name:
+            raise ValueError(f"unsupported sha256sum path {item!r}")
+        lines.append(f"{measure(item)}  {name}\n")
+    data = "".join(lines).encode()
+    manifest_entries(data)
+    with path.open("xb") as f:
+        f.write(data)
+
+
 def verify_manifest(args):
     # Verify precisely the bytes parsed, with a snapshot of the pinned key.
     data = args.manifest.read_bytes()
@@ -136,7 +149,10 @@ def authenticated_key(td, keyring, allowed_keys, arguments):
     if not valid or any(r[1] in rejected for r in records):
         raise ValueError("unacceptable or unpinned OpenPGP signature")
     primary = valid[0]
-    signer = hashlib.sha256(subprocess.check_output(gpg + ["--export", primary])).hexdigest()
+    exported = subprocess.check_output(gpg + ["--export", primary])
+    if not exported:
+        raise ValueError("could not export authenticated key")
+    signer = hashlib.sha256(exported).hexdigest()
     print(f"OpenPGP primary {primary}, policy ID {signer}")
     return signer
 
@@ -182,7 +198,7 @@ def apt_catalog(args):
 def apt_evidence(package, catalog, archives):
     signer, index = catalog
     version, arch = subprocess.check_output(
-        ["/usr/bin/dpkg-query", "-W", "-f=${Version}\\t${Architecture}", package], text=True
+        ["/usr/bin/dpkg-query", "-W", "--showformat=${Version}\\t${Architecture}", package], text=True
     ).split("\t")
     name = package.partition(":")[0]
     expected = index.get((name, version, arch))
@@ -332,11 +348,14 @@ def main():
     parser.add_argument("--apt-release", type=Path, help="clear-signed InRelease")
     parser.add_argument("--apt-index", type=Path, help="original Packages, Packages.xz or Packages.gz")
     parser.add_argument("--apt-archives", type=Path, default=Path("/var/cache/apt/archives"))
+    parser.add_argument("--export-manifest", type=Path, help="create unsigned sha256sum inventory on a trusted host")
     args = parser.parse_args()
     cosign = (args.manifest, args.key, args.bundle)
     if any(cosign) and (args.local or not all(cosign)):
         parser.error("supply --manifest, --key and --bundle together without --local")
     apt = (args.apt_keyring, args.apt_release, args.apt_index)
+    if args.export_manifest and (args.apply or args.local or any(apt) or any(cosign) or args.arch_keyring):
+        parser.error("--export-manifest only accepts package or group selection")
     if any(apt):
         if not Path("/usr/bin/dpkg-deb").is_file():
             parser.error("APT verification requires dpkg-deb")
@@ -361,6 +380,7 @@ def main():
     catalog = apt_catalog(args) if all(apt) else None
     groups = inventory(args.package)
     pending = []
+    export = []
     matched = False
     for name in GROUPS:
         if not groups[name] or (args.group and name not in args.group):
@@ -369,6 +389,10 @@ def main():
         packages = groups[name]
         print(name, sum(map(len, packages.values())), "executable files in", len(packages), "packages")
         print(" ".join(ascii(p) for p in sorted(packages)))
+        if args.export_manifest:
+            for files in packages.values():
+                export.extend(files)
+            continue
         if args.apply:
             while True:
                 answer = input("Enroll group? [y]es / [d]etails / [q]uit without saving / [N]o ").lower()
@@ -395,6 +419,9 @@ def main():
             print("All selected files verified. No policy changes.")
     if not matched:
         raise ValueError("no matching installed executables")
+    if export:
+        export_manifest(args.export_manifest, export)
+        print("Wrote unsigned manifest to", args.export_manifest)
     if pending:
         print("Added", append_rules(POLICY, pending), "rules to", POLICY)
 
