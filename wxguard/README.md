@@ -5,6 +5,21 @@ wrapped interpreter runs them. This experiment assumes a cooperative user, a
 trusted environment and trusted tool binaries. **A PATH wrapper is bypassable.**
 The optional OS policies cover a dedicated inbox only.
 
+## Platform support
+
+Linux and macOS are first-class targets. Both use Bash launchers, isolated
+system Python, the same trust stores and the same checks on script bytes.
+
+| Feature | Linux | macOS (Darwin) |
+| --- | --- | --- |
+| Local desktop approval | Optional `/usr/bin/zenity` under X11 or Wayland | Native critical alert via `/usr/bin/osascript` for the console user |
+| SSH or headless approval | Foreground `/dev/tty`, 60-second timeout | Same |
+| Quarantine | `user.quarantine` via Python xattrs | `com.apple.quarantine` via libc |
+| Download origin | `user.xdg.origin.url` as UTF-8 | `com.apple.metadata:kMDItemWhereFroms` as a binary plist |
+| Direct anonymous pipe identity | procfs `/proc/self/fd/<fd>` | Separate checks until libproc `proc_pidfdinfo()` support lands |
+| Approval communication | Abstract Unix socket, peer UID via `SO_PEERCRED` | Separate checks until Unix socket and `getpeereid()` support lands |
+| Optional inbox enforcement | fapolicyd rules for execution and interpreter opens | Santa File Access Policy for listed processes |
+
 ## Try it in a disposable shell
 
 1. Run the tests as a regular user from this directory. They use loopback HTTP,
