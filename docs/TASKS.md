@@ -43,6 +43,8 @@ Exit when approved launches succeed, other covered launches fail and operators c
 - [x] Authenticate Unix peers, limit concurrent prompts and expire unanswered requests.
 - [x] Build GTK 4 dialog and verify No, Run once, Always allow, restart persistence and UID scope.
 - [ ] Bind requests to the correct desktop session and add Polkit authorization.
+- [ ] Prototype the [foreground approval runner](SESSION_APPROVALS.md) for interactive SSH and local consoles.
+- [ ] Run the [session isolation and terminal recovery tests](SESSION_APPROVALS.md#acceptance-tests) before enabling automatic routing.
 - [ ] Build an approval revocation UI.
 - [ ] Test parallel launches, replay, disconnects, timeout and privileged jobs.
 

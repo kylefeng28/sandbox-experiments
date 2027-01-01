@@ -34,6 +34,8 @@ Use systemd for supervision. Prefer a dedicated fanotify service because it can 
 
 ## First launch experience
 
+The [session-aware approval proposal](SESSION_APPROVALS.md) covers desktop and SSH routing, terminal ownership, tmux and editor integrations.
+
 Show the escaped executable path, verified signer, package and version when available, full digest, requesting account, launcher when reliable, and why approval is needed. Mark unknown fields explicitly. Explain that publisher verification does not guarantee safety.
 
 | Choice | Effect |
