@@ -6,6 +6,7 @@ import plistlib
 import pty
 import select
 import shlex
+import sys
 import time
 import shutil
 import subprocess
@@ -117,6 +118,23 @@ os.execv("/bin/bash", ["bash", "-c", sys.argv[1]])
         output = self.terminal(shlex.join(["sh", *map(str, args)]) + " >result", answer, code)
         self.assertIn(b"Allow? [y] once, [a] always, [N] deny", output)
         return (self.base / "result").read_bytes()
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux abstract sockets")
+    def test_pipeline(self):
+        command = f"set -o pipefail; curl -s {self.url} | sh"
+        output = self.terminal(command, b"y")
+        self.assertIn(b"release and execute as sh stdin", output)
+        self.assertEqual(output.count(b"Approval required"), 1)
+        self.assertIn(b"reviewed:", output)
+        self.assertEqual(self.inline.read_text(), "")
+        denied = self.terminal(command, b"n", 126)
+        self.assertNotIn(b"Always applies", self.terminal(f"curl -s {self.url} | cat", b"y"))
+        self.assertEqual(denied.count(b"Approval required"), 1)
+        changed = self.terminal(f"{{ curl -s {self.url}; echo true; }} | sh", [b"y", b"n"], 126)
+        self.assertEqual(changed.count(b"Approval required"), 2)
+        self.terminal(command, b"a")
+        self.assertEqual(self.inline.read_text(), hashlib.sha256(SCRIPT).hexdigest()+"\n")
+        self.assertNotIn(b"Approval required", self.terminal(command))
 
     def test_background(self):
         for setup in ("set -m; sh -c true & wait $!", "stty -icanon; sh -c true"):

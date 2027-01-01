@@ -12,6 +12,8 @@ import re
 import select
 import shutil
 import signal
+import socket
+import struct
 import stat
 import subprocess
 import sys
@@ -476,6 +478,87 @@ def download_args(name, args):
     return flags, url, output or "-", parts
 
 
+def pipe_address(fd):
+    # Linux anonymous pipes have a live kernel identity. Never key consent
+    # by process group, a named FIFO, or a time window around the download.
+    if sys.platform != "linux" or approval_disabled():
+        return None
+    try:
+        pipe = os.readlink(f"/proc/self/fd/{fd}")
+    except OSError:
+        return None
+    if re.fullmatch(r"pipe:\[\d+\]", pipe):
+        prefix = hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:24]
+        return f"\0wxguard.{os.geteuid()}.{prefix}.{pipe}."
+
+
+def same_user(peer):
+    credentials = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+    return struct.unpack("iII", credentials)[1] == os.geteuid()
+
+
+def read_code(name):
+    address = pipe_address(0)
+    if not address:
+        return bounded(sys.stdin.buffer), False
+    # Advertise only while reading code. The producer queues consent before
+    # writing stdout, so after EOF there is no reason to wait for a peer.
+    try:
+        listener = socket.socket(socket.AF_UNIX)
+    except OSError:
+        return bounded(sys.stdin.buffer), False
+    with listener:
+        try:
+            listener.bind(address + name)
+            listener.listen(1)
+            listener.setblocking(False)
+        except OSError:
+            return bounded(sys.stdin.buffer), False
+        data = bounded(sys.stdin.buffer)
+        try:
+            peer, _ = listener.accept()
+            with peer:
+                peer.settimeout(0.2)
+                if same_user(peer) and peer.recv(32, socket.MSG_WAITALL) == hashlib.sha256(data).digest():
+                    return data, True
+        except OSError:
+            pass
+        return data, False
+
+
+def receiver(address):
+    # Allow a late-starting interpreter a short chance to register.
+    deadline = time.monotonic() + 0.15
+    while True:
+        for name in RUNTIMES:
+            try:
+                peer = socket.socket(socket.AF_UNIX)
+            except OSError:
+                return None, None
+            try:
+                peer.settimeout(0.1)
+                peer.connect(address + name)
+                if same_user(peer):
+                    return peer, name
+            except OSError:
+                pass
+            peer.close()
+        if time.monotonic() >= deadline:
+            return None, None
+        time.sleep(0.01)
+
+
+def release(name, data, origin):
+    address = pipe_address(1)
+    peer, runtime_name = receiver(address) if address else (None, None)
+    if peer is None:
+        approve(data, f"{name} stream to downstream process", persist=False)
+        return
+    with peer:
+        approve(data, f"{name} {origin!a}: release and execute as {runtime_name} stdin")
+        peer.sendall(hashlib.sha256(data).digest())
+
+
 def download(name, real, args):
     flags, url, output, parts = download_args(name, args)
     origin = parts._replace(query="", fragment="").geturl()
@@ -514,7 +597,7 @@ def download(name, real, args):
         if redirected:
             mark(1, origin)
         elif not os.isatty(1) and not trusted:
-            approve(data, f"{name} stream to downstream process", persist=False)
+            release(name, data, origin)
         sys.stdout.buffer.write(data)
     return 0
 
@@ -567,8 +650,8 @@ def runtime(name, real, args):
     if kind == "inline":
         approve(os.fsencode(args[index]), f"{name} inline code")
     elif kind == "stdin" and not os.isatty(0):
-        data = bounded(sys.stdin.buffer)
-        if data:
+        data, approved = read_code(name)
+        if data and not approved:
             approve(data, f"{name} stdin")
         with tempfile.TemporaryFile() as buf:
             buf.write(data)
@@ -600,7 +683,8 @@ def execute(name, args):
     return runtime(name, real, args)
 
 
-TOOLS = "curl wget bash sh zsh fish python python3 lua node perl".split()
+RUNTIMES = "bash sh zsh fish python python3 lua node perl".split()
+TOOLS = ["curl", "wget", *RUNTIMES]
 
 
 def platform_status():

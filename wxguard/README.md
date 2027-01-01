@@ -135,7 +135,7 @@ establish safety. Both interfaces deny on timeout after 60 seconds.
   Root and `WXGUARD_DENY=1` disable both. **Set WXGUARD_DENY=1 in automation**,
   especially for processes sharing a foreground group with another reader.
 
-A wrapped pipeline can ask twice, for release and execution. Use
+For pipelines use
 `set -o pipefail` in Bash/Zsh to notice upstream denial when the receiver
 sees an empty stream. Approvals preserve quarantine marks.
 
@@ -162,8 +162,8 @@ does not mediate every interpreter read. Windows MOTW is outside this prototype.
 ### How `curl | bash` works in two Bash sketches
 
 The installed wrappers use [guard.py](guard.py). These abbreviated examples
-show the terminal path and omit option parsing, trust verification internals
-and prompt formatting.
+show the separate terminal checks used when the wrappers cannot coordinate.
+They omit option parsing, trust verification internals and prompt formatting.
 
 **Bash checks where the code comes from.** This sketch handles
 `bash script.sh [args...]`, `producer | bash`, `bash < script.sh` and a plain
@@ -287,9 +287,26 @@ On Linux, inspect either a named or redirected download with
 `getfattr -n user.xdg.origin.url -- ./demo.sh`. Pipes have no persistent
 download file to tag.
 
-In a pipeline, curl asks before releasing unknown bytes. Only after release
-can Bash check those bytes and ask for execution approval. The prompts use
-the terminal so the downstream interpreter receives only the download.
+### One approval for a direct Linux pipeline
+
+For `curl -fsSL URL | sh` or `wget -qO- URL | bash`, the download prompt
+names the interpreter and asks to **release and execute** the previewed
+bytes. Choose once to approve just this transfer. Always saves the existing
+inline/stream approval, which applies across interpreters.
+
+The interpreter advertises a Linux abstract Unix socket while reading
+code from an anonymous pipe. The address includes the user, installation,
+pipe identity from `/proc/self/fd` and interpreter. Both wrappers check the
+peer UID. The downloader waits up to 150 ms for discovery and sends the
+approved SHA-256 separately before writing stdout. At EOF the receiver
+checks the complete stream against that digest. The socket closes after
+one use. No temporary allowlist or process-group trust survives the pipe.
+This assumes cooperative same-user processes, like the rest of wxguard.
+
+On macOS, with an intermediate filter such as `cat`, or if discovery fails,
+release and execution remain separate decisions. Changed bytes get their
+own execution check. A listed HTTPS origin skips only the release check.
+A script taking piped data as input still needs its own script approval.
 
 ### Policy under $wx/policy
 
