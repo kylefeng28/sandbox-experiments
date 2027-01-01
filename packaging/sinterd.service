@@ -1,0 +1,16 @@
+[Unit]
+Description=Sinter execution monitor with opt-in lockdown
+After=local-fs.target
+RequiresMountsFor=/usr/local/bin /var/lib /etc/sinter
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/sinterd service /
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+# Keep the host mount namespace so mount marks observe host executions.
+
+[Install]
+WantedBy=multi-user.target

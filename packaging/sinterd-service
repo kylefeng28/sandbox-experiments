@@ -1,0 +1,130 @@
+#!/usr/bin/python3 -I
+"""Install the service and explicitly authorize lockdown after a monitored reboot."""
+import argparse
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import uuid
+
+STATE = Path("/var/lib/sinter/service-guard")
+BINARY = Path("/usr/local/bin/sinterd")
+UNIT = Path("/etc/systemd/system/sinterd.service")
+BOOT = Path("/proc/sys/kernel/random/boot_id")
+POLICY = Path("/etc/sinter/policy")
+WARNING = ("WARNING: Blocking can prevent boot, login and recovery. Verify all required "
+           "hashes, including your greeter, desktop, shell, sudo and recovery tools. "
+           "Keep rescue media available. See docs/SERVICE.md.")
+
+
+def systemctl(*args):
+    subprocess.run(["/usr/bin/systemctl", *args, UNIT.name], check=True)
+
+
+def check_path(path, directory=False, mode=None):
+    info = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    if (not kind(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022
+            or (mode is not None and stat.S_IMODE(info.st_mode) != mode)):
+        raise ValueError(f"unsafe ownership, mode or type for {path}")
+
+
+def check_state(create=False):
+    for path in [*reversed(STATE.parents), STATE]:
+        if create and path in (STATE.parent, STATE):
+            path.mkdir(mode=0o700, exist_ok=True)
+        check_path(path, directory=True, mode=0o700 if path == STATE else None)
+
+
+def replace(path, data, mode=0o600):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        temp = Path(file.name)
+        try:
+            file.write(data)
+            file.flush()
+            os.fchmod(file.fileno(), mode)
+            os.fsync(file.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def boot_id():
+    value = BOOT.read_text().strip()
+    if str(uuid.UUID(value)) != value:
+        raise ValueError("invalid boot ID")
+    return value
+
+
+def install():
+    check_path(BINARY)
+    if not os.access(BINARY, os.X_OK):
+        raise ValueError(f"install an executable at {BINARY} first")
+    source = Path(__file__).resolve().with_name(UNIT.name).read_bytes()
+    if UNIT.is_symlink() or (UNIT.exists() and UNIT.read_bytes() != source):
+        raise ValueError(f"refusing to overwrite a different unit at {UNIT}")
+    check_state(create=True)
+    (STATE / "confirmed").unlink(missing_ok=True)
+    replace(STATE / "installed", f"{uuid.uuid4()} {boot_id()}\n".encode())
+    replace(UNIT, source, 0o644)
+    subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=True)
+    systemctl("enable")
+    systemctl("restart")
+    print("Monitoring only. Reboot and test a complete login before confirmation.")
+
+
+def confirm():
+    check_state()
+    installed = STATE / "installed"
+    check_path(installed, mode=0o600)
+    nonce, initial = installed.read_text().split()
+    current = boot_id()
+    if str(uuid.UUID(nonce)) != nonce or str(uuid.UUID(initial)) != initial:
+        raise ValueError("invalid installation record")
+    if initial == current:
+        raise ValueError("reboot required before confirming lockdown")
+    systemctl("is-active", "--quiet")
+    check_path(POLICY)
+    if not any(line.startswith("allow ") for line in POLICY.read_text().splitlines()):
+        raise ValueError("review and enroll a baseline policy first")
+    print(WARNING, file=sys.stderr)
+    if not sys.stdin.isatty() or input("Type ENABLE LOCKDOWN to confirm: ") != "ENABLE LOCKDOWN":
+        raise ValueError("confirmation cancelled")
+    replace(STATE / "confirmed", f"{nonce} {current}\n".encode())
+    print("Lockdown requested on next start, including automatic restarts and reboots.")
+
+
+def monitor():
+    check_state()
+    (STATE / "confirmed").unlink(missing_ok=True)
+    systemctl("restart")
+    print("Monitoring only.")
+
+
+def uninstall():
+    if UNIT.is_symlink() or UNIT.read_bytes() != Path(__file__).resolve().with_name(UNIT.name).read_bytes():
+        raise ValueError(f"refusing to remove a different unit at {UNIT}")
+    check_state()
+    (STATE / "confirmed").unlink(missing_ok=True)
+    systemctl("disable", "--now")
+    UNIT.unlink()
+    (STATE / "installed").unlink(missing_ok=True)
+    subprocess.run(["/usr/bin/systemctl", "daemon-reload"], check=True)
+    print("Service removed. Binary and policy retained.")
+
+
+if __name__ == "__main__":
+    actions = {"install": install, "confirm": confirm, "monitor": monitor, "uninstall": uninstall}
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=actions)
+    args = parser.parse_args()
+    if os.geteuid() != 0:
+        parser.error("root privileges required")
+    os.umask(0o077)
+    print(WARNING, file=sys.stderr)
+    try:
+        actions[args.action]()
+    except (ValueError, EOFError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(f"sinterd-service: {error}")
