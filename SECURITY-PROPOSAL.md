@@ -39,7 +39,7 @@ It can read the selected source snapshot, falsify test results, consume a bounde
 
 **Where the experiments fit** — `wxguard` catches accidental execution, `unpipe` explains installers, `sb` confines running code and Santa Linux checks execution trust. The proposed defaults above go beyond what these tools currently provide.
 
-[Defense in depth](#defense-in-depth-and-the-swiss-cheese-model) · [Protection tiers](#choose-a-tier-for-the-workload) · [Permission tables](#permission-budgets-by-task) · [Linux recipes](LINUX-SANDBOXES.md)
+[Defense in depth](#defense-in-depth-and-the-swiss-cheese-model) · [Protection tiers](#choose-a-tier-for-the-workload) · [Permission tables](#permission-budgets-by-task) · [IDEs and agents](#where-to-put-the-boundary-around-a-development-session) · [Linux recipes](LINUX-SANDBOXES.md)
 
 [Real incidents](#what-real-incidents-tell-us-to-withhold) · [Design lessons](#design-lessons-beyond-browsers)
 
@@ -194,6 +194,34 @@ Start with a feature, then identify the least access that makes it work. These a
 | Browser video meeting | Meeting origin and its session | Private site state | Add audio output, microphone or camera when enabled, real-time media traffic, chosen screen surface only when sharing | Full desktop control, all files, other browser profiles |
 | Local image or PDF viewer | Selected document and required fonts | Private thumbnails and preferences | Display. Use a separate print request if needed. | Network, arbitrary helpers, writable source and sibling files |
 | Unknown command-line executable | Executable, loader, libraries and explicit sample input | Bounded disposable work and temp space | Captured output. Add procfs or individual devices only for demonstrated needs. | Host home, host process list, shell, package managers, network |
+
+### Where to put the boundary around a development session
+
+**Start the first process that can act on project instructions inside the boundary.** Consider a VS Code extension that starts a language server that runs a compiler plugin. Sandboxing only the integrated terminal misses the entire chain. An ordinary child inherits the outer sandbox. An existing server reached through a socket can have an entirely different set of permissions.
+
+| Use case | Security lesson | Minimum useful access | What to keep separate |
+|---|---|---|---|
+| [VS Code](https://code.visualstudio.com/docs/configure/extensions/extension-runtime-security) with extensions | **The extension host has the editor’s permissions.** | Project copy, reviewed extension files, private settings and indexes, selected toolchain, display and pipes to language servers | Run the editor, extension host, terminals and helpers together. Keep extension installation, sync, SSH agent and container engine outside. Check remote extension hosts separately. |
+| [IntelliJ IDEA](https://www.jetbrains.com/help/idea/project-security.html) with Gradle or Maven | **Importing a project can execute its build logic before you click Run.** | Preview with source, IDE runtime and private indexes. Add a JDK, staged dependencies and private writable build state only for import and tests. | Start in Safe Mode. Keep global Maven settings, signing keys, reusable Gradle daemons and release credentials away from the build. |
+| Native Chrome without Flatpak | **A renderer boundary and a browser-wide boundary protect different assets.** | Dedicated writable profile, runtime, fonts and display. Add networking for websites, selected files for upload and optional acceleration. | Keep [Chromium’s own sandbox](https://chromium.googlesource.com/chromium/src/+/main/sandbox/linux/) active inside the outer boundary. Do not reuse a personal browser process, keyring or profile. |
+| [Codex](https://developers.openai.com/codex/agent-approvals-security/) | **Read-only mode still permits reading accessible files.** | Selected source, private task history and model connectivity for the controller. Add writes to a disposable workspace for edits. | Constrain file reads separately from command approvals. Check tools, MCP servers and model-bound output independently. |
+| [Claude Code](https://code.claude.com/docs/en/sandbox-admin-config) | **A shell sandbox covers only the operations routed through it.** | Selected files, a private session and model access. Give build commands their own scratch space and toolchain. | Review excluded commands, hooks, file tools, plugins and MCP separately. Keep policy outside the checkout. |
+| [Herdr](https://herdr.dev/tui/docs/socket-api/) running multiple agents | **A pane with access to the server socket can affect other panes.** | Private server, PTYs, session state, socket and one project per trust boundary | Keep production terminals and unrelated clients on different servers with inaccessible sockets. A session name or tab is an organizational label. |
+
+**Example workflow.** Open a contributor’s patch in an offline editor with extensions disabled. Enable a reviewed language server inside that workspace if navigation needs it. Start a separate worker for Gradle import. Send only selected diagnostics to an agent. Let a trusted host process review the resulting diff. The editor, build and agent can cooperate without all three inheriting the union of their credentials.
+
+### Device access is a request for a specific operation
+
+| Requested feature | Narrow grant | Overbroad shortcut |
+|---|---|---|
+| Hear build notifications | Play a predefined sound through a helper | Hand the build a desktop audio socket that may also authorize recording |
+| Join a call | Selected camera and microphone streams for the call | Permanent raw access to every video and sound device |
+| Render an editor window | Display connection, optionally a render node | All graphics, input and display-control devices |
+| Share a window | User-selected screen capture stream | Whole desktop access or unrestricted remote input |
+| Flash a development board | Selected device or brokered programming operation | All USB devices, security tokens and removable storage |
+| Sign a commit | A specific reviewed signing request | Forward a general-purpose signing agent to every terminal and plugin |
+
+For the Linux implementation see the [device and socket table](LINUX-SANDBOXES.md#device-and-socket-permissions) and [desktop recipes](LINUX-SANDBOXES.md#7-native-chrome-vs-code-and-intellij-idea). For macOS, check grants on the responsible application and any separately launched helpers. A user’s consent to a conferencing app should never implicitly authorize a build worker to capture audio.
 
 ### Automation, CI and production
 
