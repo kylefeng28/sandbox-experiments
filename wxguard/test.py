@@ -190,23 +190,43 @@ os.execv("/bin/bash", ["bash", "-c", sys.argv[1]])
         with patch.dict(os.environ, TMPDIR="/dev/null"):
             output = self.terminal(f"curl -s {self.url} | sh", [b"y", b"n"], 126)
             self.assertEqual(output.count(b"Approval required"), 2)
-            self.assertNotIn(b"release and execute", output)
+            self.assertNotIn(b"wxguard[curl | sh]", output)
+            self.assertIn(b"wxguard[curl]: stdout is a pipe", output)
+            self.assertIn(b"wxguard[sh]: pipe into sh stdin", output)
 
     def test_pipeline(self):
-        command = f"set -o pipefail; curl -s {self.url} | sh"
+        command = f"set -o pipefail; curl -s '{self.url}?token=private#fragment' | sh"
         output = self.terminal(command, b"y")
-        self.assertIn(b"release and execute as sh stdin", output)
+        self.assertIn(b"wxguard[curl | sh]: Approval required", output)
+        self.assertIn(b"Downloaded content will be executed directly by sh.", output)
+        self.assertIn(f"Source: {self.url!r}".encode(), output)
+        self.assertNotIn(b"private", output)
+        self.assertNotIn(b"fragment", output)
+        self.assertNotIn(b"wxguard[sh]", output)
+        self.assertNotIn(b"wxguard[curl]", output)
+        self.assertEqual(output.count(hashlib.sha256(SCRIPT).hexdigest().encode()), 1)
         self.assertEqual(output.count(b"Approval required"), 1)
         self.assertIn(b"reviewed:", output)
         self.assertEqual(self.inline.read_text(), "")
         denied = self.terminal(command, b"n", 126)
+        self.assertIn(b"wxguard[curl | sh]: blocked:", denied)
+        self.assertNotIn(b"wxguard[sh]", denied)
         self.assertNotIn(b"Always applies", self.terminal(f"curl -s {self.url} | cat", b"y"))
         self.assertEqual(denied.count(b"Approval required"), 1)
         changed = self.terminal(f"{{ curl -s {self.url}; echo true; }} | sh", [b"y", b"n"], 126)
         self.assertEqual(changed.count(b"Approval required"), 2)
-        self.terminal(command, b"a")
+        self.assertIn(b"wxguard[sh]: pipe into sh stdin", changed)
+        saved = self.terminal(command, b"a")
+        self.assertIn(b"wxguard[curl | sh]: saved approval", saved)
         self.assertEqual(self.inline.read_text(), hashlib.sha256(SCRIPT).hexdigest()+"\n")
-        self.assertNotIn(b"Approval required", self.terminal(command))
+        trusted = self.terminal(command)
+        self.assertNotIn(b"Approval required", trusted)
+        self.assertIn(b"wxguard[curl | sh]: Previously approved", trusted)
+
+    def test_pipeline_filter(self):
+        output = self.terminal(f"curl -s {self.url} | cat | sh", [b"y", b"n"], 126)
+        self.assertNotIn(b"wxguard[curl | sh]", output)
+        self.assertEqual(output.count(b"Approval required"), 2)
 
     def test_background(self):
         for setup in ("set -m; sh -c true & wait $!", "stty -icanon; sh -c true"):

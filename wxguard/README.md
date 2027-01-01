@@ -172,8 +172,19 @@ For pipelines use
 `set -o pipefail` in Bash/Zsh to notice upstream denial when the receiver
 sees an empty stream. Approvals preserve quarantine marks.
 
-Each wrapper labels its own messages on stderr. In `curl | sh`, look for
-`wxguard[curl]` on download warnings and `wxguard[sh]` on execution warnings.
+When the wrappers recognize a direct pipeline, the prompt and subsequent
+decisions use one label. Here is the start of a terminal prompt.
+
+```text
+wxguard[curl | sh]: Approval required
+  Downloaded content will be executed directly by sh.
+  Source: 'https://example.org/install.sh'
+  SHA-256: …
+```
+
+The digest and escaped preview cover the downloaded bytes. If the wrappers
+cannot coordinate, each labels its own warnings with `wxguard[curl]` or
+`wxguard[sh]`. A changed stream gets a separate interpreter check.
 Terminal labels use yellow for warnings, red for blocks and green for saved
 approvals. A bold cyan **Approval required** prompt asks for a decision.
 Redirected logs stay plain. Set `NO_COLOR=1` to disable styling everywhere.
@@ -345,8 +356,7 @@ This assumes cooperative same-user processes, like the rest of wxguard.
 An intermediate filter such as `cat`, different temporary directories, or a
 sandbox blocking pipe inspection, local sockets or peer checks can prevent
 coordination. Release and execution then remain separate decisions.
-Changed bytes get their
-own execution check. A listed HTTPS origin skips only the release check.
+A listed HTTPS origin skips only the release check.
 A script taking piped data as input still needs its own script approval.
 
 ### Policy under $wx/policy

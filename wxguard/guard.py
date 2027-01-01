@@ -376,9 +376,11 @@ def remember(original, digest):
     log(f"saved approval in {database}", "saved")
 
 
-def approve(data, reason, original=None, snapshot=None, *, persist=True):
+def approve(data, reason, original=None, snapshot=None, *, persist=True, pipeline=False):
     allowed, digest = trusted(data, original, snapshot)
     if allowed:
+        if pipeline:
+            log(f"Previously approved. {reason}")
         return
     if original:
         fd = os.open(original, os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDONLY)
@@ -395,8 +397,13 @@ def approve(data, reason, original=None, snapshot=None, *, persist=True):
                         log(f"cannot mark local file: {error}")
         finally:
             os.close(fd)
-    log(f"untrusted {reason} (SHA-256 {digest})")
     mode = backend()
+    if pipeline:
+        # The foreground prompt already includes the full pipeline warning.
+        if mode != "tty" or not sys.stderr.isatty():
+            log(f"Untrusted download. {reason}\n  SHA-256: {digest}")
+    else:
+        log(f"untrusted {reason} (SHA-256 {digest})")
     scope = "this path and SHA-256" if original else "these bytes across inline code and streams"
     if not persist:
         scope = None
@@ -415,7 +422,7 @@ def approve(data, reason, original=None, snapshot=None, *, persist=True):
         except OSError as error:
             raise Denied(f"cannot save approval ({error.strerror}), use y for one run") from error
         return
-    raise Denied("approval required")
+    raise Denied("execution denied" if pipeline else "approval required")
 
 
 def download_args(name, args):
@@ -593,13 +600,17 @@ def receiver(pipe_id):
 
 
 def release(name, data, origin):
+    global LABEL
     pipe_id = None if approval_disabled() else pipe_identity(1)
     peer, runtime_name = receiver(pipe_id) if pipe_id else (None, None)
     if peer is None:
+        log("stdout is a pipe or non-terminal stream")
         approve(data, f"{name} stream to downstream process", persist=False)
         return
     with peer:
-        approve(data, f"{name} {origin!a}: release and execute as {runtime_name} stdin")
+        LABEL = f"wxguard[{name} | {runtime_name}]"
+        reason = f"Downloaded content will be executed directly by {runtime_name}.\n  Source: {origin!a}"
+        approve(data, reason, pipeline=True)
         peer.sendall(hashlib.sha256(data).digest())
 
 
@@ -611,7 +622,7 @@ def download(name, real, args):
     redirected = output == "-" and stat.S_ISREG(mode)
     if redirected:
         log("stdout is a file, use curl -o/-O or wget -O for atomic quarantine")
-    elif output == "-" and not os.isatty(1):
+    elif trusted and output == "-" and not os.isatty(1):
         log("stdout is a pipe or non-terminal stream")
     if name == "curl":
         cmd = [real, "-q", "-g", "-f", "--proto", "=http,https", *flags]
@@ -691,13 +702,15 @@ def target(name, args):
 def runtime(name, real, args):
     kind, index = target(name, args)
     piped = stat.S_ISFIFO(os.fstat(0).st_mode)
-    if piped:
+    if piped and kind != "stdin":
         log(f"pipe into {name} stdin")
     if kind == "inline":
         approve(os.fsencode(args[index]), f"{name} inline code")
     elif kind == "stdin" and not os.isatty(0):
         data, approved = read_code(name)
         if data and not approved:
+            if piped:
+                log(f"pipe into {name} stdin")
             approve(data, f"{name} stdin")
         with tempfile.TemporaryFile() as buf:
             buf.write(data)
