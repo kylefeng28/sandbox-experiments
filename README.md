@@ -1,6 +1,8 @@
 # Sinter
 
-Sinter observes Linux execution opens and can block launches using SHA-256 and publisher approvals. **Experimental. Start with monitoring in a disposable VM.** Blocking the wrong mount can prevent boot, login or recovery.
+Sinter is an experimental application control system for Linux. It monitors execution attempts and can use publisher verification, SHA-256 rules and user approvals to decide what runs. Its name comes from Sinterklaas, a nod to the macOS Santa project that inspired it.
+
+**Start with monitoring in a disposable VM.** Blocking the wrong mount can prevent boot, login or recovery. If you already use the previous Linux installation, follow the [migration guide](docs/MIGRATION.md) before installing Sinter.
 
 ## Current capabilities
 
@@ -18,11 +20,13 @@ See the [milestones](docs/TASKS.md), [changelog](docs/CHANGELOG.md) and [archite
 
 ## Build and inspect a file
 
-Use Linux with a Rust toolchain supporting edition 2024. Run these commands from the repository root.
+Use Linux with a Rust toolchain supporting edition 2024. Run these commands from the repository root. The build produces the sinterd daemon and the sinterctl administrative CLI.
 
 ```sh
 cargo build --release --locked
-./target/release/sinterd inspect /usr/bin/true
+./target/release/sinterd --help
+./target/release/sinterctl --help
+./target/release/sinterctl inspect /usr/bin/true
 sha256sum /usr/bin/true
 ```
 
@@ -45,10 +49,11 @@ In a second terminal, run `/usr/bin/true`. Look for an `open_exec` line in the f
 
 ## Install system-wide
 
-After building, check that /usr/local/bin/sinterd is available or contains a previous installation you intend to replace. This installs only the executable. Start the monitor manually.
+For a fresh install, first check that both destinations are available. The following installs the executables and starts a foreground monitor. Stop with Ctrl+C.
 
 ```sh
 sudo install -Dm755 target/release/sinterd /usr/local/bin/sinterd
+sudo install -Dm755 target/release/sinterctl /usr/local/bin/sinterctl
 /usr/local/bin/sinterd --help
 sudo /usr/local/bin/sinterd monitor /
 ```
@@ -61,25 +66,32 @@ Preview the installed inventory without writing policy. The helper prioritizes c
 python3 -I tools/enroll.py --group core --group shells --group login --group desktop
 ```
 
-Follow [package enrollment](docs/ENROLLMENT.md) to verify signatures and select groups. The [enforcement walkthrough](docs/ENFORCEMENT.md) tests blocking and dialogs on a separate mount. Foreground enforcement commands take effect immediately.
+Follow [package enrollment](docs/ENROLLMENT.md) to verify signatures and select groups. For a local exception on a known-good test VM, the following prompts once per selected group and approves installed hashes system-wide without publisher verification. This example is insufficient for boot or login.
+
+```sh
+sudo python3 -I tools/enroll.py --package coreutils --package grep --local --apply
+sudo /usr/local/bin/sinterctl check-policy
+```
+
+Policy validation only checks for a usable baseline. The [enforcement walkthrough](docs/ENFORCEMENT.md) tests blocking and dialogs on a separate mount. Foreground enforcement commands take effect immediately.
 
 ## Optional systemd service
 
-After installing the binary, follow the [service guide](docs/SERVICE.md) for warnings, confirmation and offline recovery. To install in monitor mode on a test VM, run
+After installing both executables, follow the [service guide](docs/SERVICE.md) for warnings, confirmation and offline recovery. To install in monitor mode on a test VM, run
 
 ```sh
 sudo ./packaging/sinterd-service install
 sudo journalctl -u sinterd.service -b
 ```
 
-Set up the [desktop agent](docs/SERVICE.md#desktop-agent) and test a complete login after reboot. Rebooting alone never enables blocking. Never confirm until you have reviewed the policy and tested recovery.
+To run the GTK 4 desktop agent manually, use `python3 -I tools/sinter-dialog.py` as your desktop user. For automatic startup, install the [user unit](docs/SERVICE.md#desktop-agent) instead. Test a complete login after reboot. Rebooting alone never enables blocking. Never confirm until you have reviewed the policy and tested recovery.
 
 ## Uninstall
 
-Stop foreground processes with **Ctrl+C**. Follow the [uninstall instructions](docs/SERVICE.md#uninstall) if you installed the user agent. If you installed the optional unit, run `sudo ./packaging/sinterd-service uninstall` before removing the executable. If you installed the binary above, remove it with
+Stop foreground processes with **Ctrl+C**. Follow the [uninstall instructions](docs/SERVICE.md#uninstall) if you installed the user agent. If you installed the optional unit, run `sudo ./packaging/sinterd-service uninstall` before removing the executables. If you installed both binaries above, remove them with
 
 ```sh
-sudo rm -- /usr/local/bin/sinterd
+sudo rm -- /usr/local/bin/sinterd /usr/local/bin/sinterctl
 ```
 
 The repository, local build, policy, saved approvals and logs remain intact.

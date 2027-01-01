@@ -4,11 +4,15 @@ Record user-visible changes here as they land. Move unreleased entries under a v
 
 ## Unreleased
 
+### Changed
+
+- Sinter uses separate sinterd and sinterctl executables. Review the [upgrade and rollback instructions](MIGRATION.md) before moving policy or approvals. Service confirmation requires a fresh reboot and consent.
+
 ### Added
 
-- `sinterd inspect FILE` computes SHA-256 without executing the file.
+- `sinterctl inspect FILE` computes SHA-256 without executing the file.
 - `sinterd monitor MOUNT_PATH` observes execution opens on one Linux mount and emits JSON Lines with process IDs, path hints and descriptor-based hashes. It reports measurement failures and queue overflow.
-- Foreground lockdown evaluates local exceptions, explicit blocks, trusted signers and digest approvals before execution. The check-policy command validates the policy and looks for a system-wide approval.
+- Foreground lockdown evaluates local exceptions, explicit blocks, trusted signers and digest approvals before execution. The `sinterctl check-policy` command validates the policy and looks for a system-wide approval.
 - The package helper prioritizes startup and desktop groups, verifies pinned Arch packages, APT repository evidence or Cosign manifests, and exports unsigned manifests for batch signing.
 - Interactive mode supports one-time, persistent and negative decisions through a GTK 4 agent. Saved grants are account-specific.
 - Experimental developer mode tracks compiler outputs for one account and the lifetime of the daemon.

@@ -11,7 +11,7 @@ Sinter is an experimental Linux execution monitor and application control daemon
 
 ## Code map
 
-The Cargo workspace uses Rust edition 2024. Start at the [sinterd CLI](crates/sinterd/src/main.rs) and follow the selected command.
+The Cargo workspace uses Rust edition 2024. Use [sinterd](crates/sinterd/src/main.rs) for monitoring and enforcement and [sinterctl](crates/sinterd/src/bin/sinterctl.rs) for inspection and policy validation. Both share the policy parser. Review [migration](docs/MIGRATION.md) before changing installed paths.
 
 | Area | Implementation |
 | --- | --- |

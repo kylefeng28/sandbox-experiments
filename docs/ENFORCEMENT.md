@@ -12,7 +12,7 @@ sudo mount -t tmpfs -o size=32M,nosuid,nodev tmpfs /mnt/sinter-test
 findmnt --mountpoint /mnt/sinter-test
 sudo cp /usr/bin/true /usr/bin/false /mnt/sinter-test/
 sudo python3 -I tools/enroll.py --package coreutils --local --apply
-sudo ./target/release/sinterd check-policy
+sudo ./target/release/sinterctl check-policy
 ```
 
 Approve the core group in this example. This deliberately creates a local exception for the installed coreutils files. Both test files should now run. To test a changed executable, append a harmless byte to the **copy** and verify its new digest.
