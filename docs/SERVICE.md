@@ -1,6 +1,6 @@
-# Persistent monitoring and guarded lockdown
+# Persistent monitoring and standalone approvals
 
-**Try this on a disposable systemd VM with console access first.** Lockdown can prevent login, package upgrades and even the commands you would use to turn it off. Take a snapshot and rehearse recovery before confirming. Never enable persistent blocking just because a reboot succeeded.
+**Try this on a disposable systemd VM with console access first.** Standalone can still prevent login, package upgrades and even the commands you would use to turn it off. Take a snapshot and rehearse recovery before confirming. Never enable persistent blocking just because a reboot succeeded.
 
 ## Install and observe
 
@@ -18,17 +18,37 @@ Installation enables and starts the unit in monitor mode. It observes the root m
 
 Reboot normally. Complete a graphical login, open a terminal and exercise your usual applications and administrative tools. Inspect the current boot's journal again. Rebooting alone leaves monitoring enabled indefinitely.
 
+## Desktop agent
+
+Run these commands as the intended desktop user on a systemd desktop with Python 3, PyGObject and GTK 4. Use a session that activates graphical-session.target and supplies the display environment to the user manager. The agent runs without root privileges.
+
+```sh
+install -Dm644 tools/sinter-dialog.py ~/.local/lib/sinter/sinter-dialog.py
+install -Dm644 packaging/sinter-dialog.service ~/.config/systemd/user/sinter-dialog.service
+systemctl --user daemon-reload
+systemctl --user enable --now sinter-dialog.service
+systemctl --user status sinter-dialog.service
+```
+
+For a manual test, run `python3 -I tools/sinter-dialog.py` in the desktop session instead. Only one agent should run per account.
+
 ## Confirm only after reviewing coverage
 
 Review /etc/sinter/policy. Include the hashes of your boot and login helpers, display manager, desktop components, shells, sudo, package manager, systemctl, Python and rescue tools. Account for updates that replace these files. Test the reviewed policy in a VM before applying it to a subsequent boot. The helper checks for a baseline entry but cannot prove that your policy covers a complete login.
 
 ```sh
-sudo ./packaging/sinterd-service confirm
+sudo ./packaging/sinterd-service confirm --uid "$(id -u)"
 ```
 
-The helper requires an active unit, a different boot from installation and the exact phrase `ENABLE LOCKDOWN` at a terminal. Confirmation takes effect on the **next service start**, including automatic restarts. To start immediately after confirmation, use `sudo systemctl restart sinterd.service` and verify the mode in the journal. Treat a successful start as insufficient evidence of enforcement.
+The helper requires an active unit, a different boot from installation, a policy with a system-wide approval, and the exact phrase `ENABLE STANDALONE` at a terminal. The UID defaults to the invoking sudo user. Root cannot be selected. Earlier lockdown confirmations are ignored. Confirm again after upgrading the binary and agent.
 
-The daemon checks the root-only records in /var/lib/sinter/service-guard at startup. Each installation has a new nonce and records the [kernel boot ID](https://docs.kernel.org/admin-guide/sysctl/kernel.html#random). The confirmation must match this installation and a later boot. Missing, unsafe or malformed state keeps the service in monitor mode. Reinstalling through the helper resets consent. Replacing the binary alone does not. These checks apply to the packaged service command. Never substitute an unconditional blocking command in the unit.
+Confirmation takes effect on the **next service start**, including automatic restarts. Use `sudo systemctl restart sinterd.service` to apply it now. Inspect `sudo journalctl -u sinterd.service -b` to check the actual mode.
+
+On every start the service monitors until the selected agent answers a readiness probe with matching Unix credentials. This lets the greeter and desktop start. **All launches during this interval are allowed**, including explicit blocks. If the user never logs in or disables the agent before login, monitoring continues indefinitely. This is a desktop availability tradeoff.
+
+After activation the service enforces standalone mode on the selected mount. Unknown ordinary launches for the selected UID can prompt, including unsigned files. Unknown privileged launches, other accounts and unavailable prompts are denied. Losing the agent after activation does not disable enforcement. Preapprove login and agent dependencies for logout, re-login and recovery. See [approval scope](ENFORCEMENT.md#interactive-approvals). Strict lockdown is available separately via the foreground CLI.
+
+The daemon checks the root-only records in /var/lib/sinter/service-guard at startup. Each installation has a new nonce and records the [kernel boot ID](https://docs.kernel.org/admin-guide/sysctl/kernel.html#random). The confirmation binds standalone mode and a non-root UID to this installation and a later boot. Missing, unsafe or malformed state keeps the service in monitor mode. Reinstalling through the helper resets consent. Replacing the binary alone does not. These checks apply to the packaged service command. Never substitute an unconditional blocking command in the unit.
 
 ## Return to monitoring or recover offline
 
@@ -48,10 +68,13 @@ If necessary, use rescue media and remove the same file under the mounted system
 
 ```sh
 sudo ./packaging/sinterd-service uninstall
+systemctl --user disable --now sinter-dialog.service
+rm -- ~/.config/systemd/user/sinter-dialog.service ~/.local/lib/sinter/sinter-dialog.py
+systemctl --user daemon-reload
 sudo rm -- /usr/local/bin/sinterd
 ```
 
-The helper disables and stops the matching unit, removes it and clears the two service records. The binary removal is optional. Policy, approvals and journal entries remain.
+Skip the user commands if the agent was never installed. The helper disables and stops the matching unit, removes it and clears the two service records. The binary removal is optional. Policy, approvals and journal entries remain.
 
 ## Developer checks
 

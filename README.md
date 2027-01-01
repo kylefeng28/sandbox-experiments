@@ -9,9 +9,9 @@ Sinter observes Linux execution opens and can block launches using SHA-256 and p
 | File inspection and live JSON monitoring | Available on Linux, one mount per process |
 | Foreground lockdown | Denies unapproved execution opens on the selected mount |
 | [Package enrollment](docs/ENROLLMENT.md) | Prioritized review by package or group. Local exceptions, pinned Arch packages, APT metadata and Cosign manifests |
-| [Interactive mode](docs/ENFORCEMENT.md#interactive-approvals) | GTK 4 dialog for one account with Run once, Always allow and No |
+| [Standalone mode](docs/ENFORCEMENT.md#interactive-approvals) | Prompts one desktop account for unknown binaries, including those without a known publisher. The interactive command retains its verified-publisher requirement. |
 | [Developer mode](docs/ENFORCEMENT.md#developer-builds) | Experimental, automatic in-memory grants for observed compiler outputs |
-| [systemd service](docs/SERVICE.md) | Monitors until a reboot and manual confirmation. Subsequent starts can enforce lockdown. |
+| [systemd service](docs/SERVICE.md) | Defaults to standalone after reboot, explicit confirmation and desktop readiness. Monitors while waiting. |
 | Continuous kernel protection, fleet management and session-level authentication | Planned |
 
 See the [milestones](docs/TASKS.md), [changelog](docs/CHANGELOG.md) and [architecture](docs/ARCHITECTURE.md).
@@ -72,11 +72,11 @@ sudo ./packaging/sinterd-service install
 sudo journalctl -u sinterd.service -b
 ```
 
-Reboot and test a complete login. Rebooting alone never enables blocking. Never confirm until you have reviewed the policy and tested recovery.
+Set up the [desktop agent](docs/SERVICE.md#desktop-agent) and test a complete login after reboot. Rebooting alone never enables blocking. Never confirm until you have reviewed the policy and tested recovery.
 
 ## Uninstall
 
-Stop foreground processes with **Ctrl+C**. If you installed the optional unit, run `sudo ./packaging/sinterd-service uninstall` before removing the executable. If you installed the binary above, remove it with
+Stop foreground processes with **Ctrl+C**. Follow the [uninstall instructions](docs/SERVICE.md#uninstall) if you installed the user agent. If you installed the optional unit, run `sudo ./packaging/sinterd-service uninstall` before removing the executable. If you installed the binary above, remove it with
 
 ```sh
 sudo rm -- /usr/local/bin/sinterd

@@ -30,6 +30,7 @@ Exit when a changed binary loses approval and an untrusted signer cannot be appr
 
 - [x] Implement permission responses, bounded workers and descriptor cleanup. Exercise allow and deny in QEMU.
 - [x] Add systemd installation, reboot and explicit consent checks, policy preflight and recovery instructions.
+- [x] Default the service to guarded standalone with a desktop readiness probe and separate account hash grants.
 - [ ] Test a complete systemd reboot, graphical login and offline recovery.
 - [ ] Bound slow file reads and logging latency.
 - [ ] Test startup, package upgrades, mount changes, overflow, daemon failure and offline rollback.
@@ -67,4 +68,4 @@ Exit when successive verified local rebuilds execute without prompts and unrelat
 
 ## Validation notes
 
-A QEMU guest exercised real execution opens with a scripted peer for all three dialog answers. A saved decision survived restart and did not extend to root. Separate GTK tests exercised each button. The service command stayed observational on a same-boot record and blocked with a simulated earlier installation boot. Rust LLD produced two accepted outputs with and without its mmap output option. These checks used a test mount and synthetic policy. They do not establish full desktop or boot coverage.
+A QEMU guest exercised real execution opens with a scripted peer for all three dialog answers. A saved decision survived restart and did not extend to root. Separate GTK tests exercised each button. The service command stayed observational on a same-boot record and activated standalone only after a simulated earlier installation boot, explicit standalone approval and an agent handshake. Old lockdown consent was ignored. The foreground lockdown command rejected a standalone-only hash grant. Rust LLD produced two accepted outputs with and without its mmap output option. These checks used a test mount and synthetic policy. They do not establish full desktop or boot coverage.

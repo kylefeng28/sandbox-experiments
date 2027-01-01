@@ -6,15 +6,17 @@ This is the target design. [TASKS.md](TASKS.md) tracks what actually works. The 
 
 ## Decision contract
 
-Evaluate rows in order. Monitor mode currently records observations only. Policy simulation is planned. Missing evidence never becomes an approval. Seeing a file in the audit log grants no trust.
+Evaluate rows in order. Monitor allows everything and logs system-wide policy status when available. Standalone prompts for eligible unknown hashes. Lockdown denies unknown executions without prompting. See [Santa client modes](https://northpole.dev/features/binary-authorization/#client-mode) and the [Linux service guard](SERVICE.md). Missing evidence never becomes an approval. Seeing a file in the audit log grants no trust.
 
 | First matching condition | Enforced result |
 | --- | --- |
 | Administrator block, revoked signer or blocked digest | Deny |
 | Explicit local administrator digest exception or eligible developer build | Allow within the authorized scope |
-| Cannot reliably identify the bytes or verify an allowed publisher | Deny without prompting |
+| Measurement failed or recorded publisher disabled | Deny without prompting |
+| No publisher record, eligible standalone account | Honor a matching account hash grant or prompt |
+| No publisher record in other modes | Deny without prompting |
 | Matching approval for publisher, SHA-256 and authorized scope | Allow |
-| New digest from a trusted publisher, eligible interactive session | Ask in interactive mode |
+| New digest from a trusted publisher, eligible interactive session | Ask in standalone or interactive mode |
 | Anything else, including an unanswered prompt or lockdown cache miss | Deny |
 
 A new build gets a new decision even when installed in place. Package and local approvals follow the digest across paths. A developer build grant also requires the original inode. Renaming alone cannot establish trust. Keep policy, persistent approvals, cached measurements and audit history separate. On policy changes re-evaluate pending requests and invalidate stale decisions. Never cache a one-time grant.

@@ -42,6 +42,12 @@ Rules are independent of path. Remove obsolete approvals on upgrades. To revoke 
 
 ## Interactive approvals
 
+Standalone prompts for unknown hashes. Start the agent below, then run `mountpoint -q /mnt/sinter-test && sudo ./target/release/sinterd standalone /mnt/sinter-test "$(id -u)"` to try the modified test copy as your desktop user. The foreground command starts immediately. The [systemd service](SERVICE.md) adds reboot, confirmation and agent readiness checks.
+
+Always allow for an unknown publisher saves a `user-hash UID DIGEST` entry. It is valid only in standalone for that account. A known but disabled publisher and explicit digest blocks cannot be overridden. A prompt authenticates the account socket. It does not verify human presence with a password or security key.
+
+The existing `interactive` command provides a more restrictive option for verified publishers.
+
 Use an ordinary graphical account with Python 3, PyGObject and GTK 4. Start the desktop agent **without sudo** before enabling enforcement. The agent must be able to bind /run/user/UID/sinterd.sock. If a previous agent was killed, check for a stale socket before starting another.
 
 ```sh
@@ -54,9 +60,9 @@ In another terminal, select a package using a [verified enrollment source](ENROL
 mountpoint -q /mnt/sinter-test && sudo ./target/release/sinterd interactive /mnt/sinter-test "$(id -u)"
 ```
 
-Launch the copy as that user. **No** rejects this launch. **Run once** answers a single kernel event. **Always allow** appends a publisher, digest and UID approval to /etc/sinter/approvals. Remove the corresponding user line while the daemon is stopped to revoke it. The file is separate from package enrollment. Account approvals apply in subsequent enforcement modes, including service lockdown.
+Launch the copy as that user. **No** rejects this launch. **Run once** answers a single kernel event. **Always allow** appends a publisher, digest and UID approval to /etc/sinter/approvals. Remove the corresponding user line while the daemon is stopped to revoke it. The file is separate from package enrollment. Publisher-bound account approvals apply in subsequent enforcement modes while the signer remains trusted.
 
-Only verified, trusted and unapproved digests can prompt. The daemon accepts one outstanding dialog. Additional prompt requests, missing agents, disconnects and timeouts deny the attempt. The response window is 30 seconds. Both endpoints check Unix peer credentials. This is account-level trust. Any process controlling that account could impersonate the agent, and background jobs under the same UID can trigger prompts. There is no desktop session isolation or Polkit challenge yet. Root, mismatched UID credentials, permitted capabilities, set-ID files and detected file capabilities are excluded from account grants.
+Only the interactive command requires a trusted publisher for every prompt. The daemon accepts one outstanding dialog. Additional prompt requests, missing agents, disconnects and timeouts deny the attempt. The response window is 30 seconds. Both endpoints check Unix peer credentials. This is account-level trust. Any process controlling that account could impersonate the agent, and background jobs under the same UID can trigger prompts. There is no desktop session isolation or Polkit challenge yet. Root, mismatched UID credentials, permitted capabilities, set-ID files and detected file capabilities are excluded from account grants.
 
 ## Developer builds
 

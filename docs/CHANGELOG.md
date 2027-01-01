@@ -12,4 +12,5 @@ Record user-visible changes here as they land. Move unreleased entries under a v
 - The package helper prioritizes startup and desktop groups, verifies pinned Arch packages, APT repository evidence or Cosign manifests, and exports unsigned manifests for batch signing.
 - Interactive mode supports one-time, persistent and negative decisions through a GTK 4 agent. Saved grants are account-specific.
 - Experimental developer mode tracks compiler outputs for one account and the lifetime of the daemon.
-- The optional systemd unit starts in monitor mode. Lockdown requires a later boot, manual confirmation, a usable policy and a subsequent start.
+- The optional systemd unit starts in monitor mode. Standalone requires a later boot, explicit account confirmation, a usable policy, a subsequent start and a ready desktop agent. Old lockdown consent is ignored.
+- Standalone prompts for previously unseen hashes, including unknown publishers. Unsigned approvals are account-specific and do not carry over to lockdown. Monitor records now include system policy status.
