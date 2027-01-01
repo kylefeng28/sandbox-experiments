@@ -18,6 +18,10 @@ SCRIPT = b'printf "reviewed:%s" "$1"\n'
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/retry" and not self.server.retried:
+            self.server.retried = True
+            self.send_error(503)
+            return
         self.send_response(404 if self.path == "/bad" else 200)
         self.end_headers()
         self.wfile.write(SCRIPT)
@@ -271,6 +275,23 @@ finally:
         self.check_origin(self.base / "run.sh")
         self.call("curl", "-o", "missing", self.url[:-6]+"bad", code=22)
         self.assertFalse((self.base/"missing").exists())
+
+    def test_curl_retries_and_timeouts(self):
+        self.server.retried = False
+        self.trust_inline()
+        result = self.call("curl", "-fsSL", "--retry", "3", "--connect-timeout", "10",
+                           "--max-time", "20", self.url.replace("/run.sh", "/retry"))
+        self.assertEqual(result.stdout, SCRIPT)
+        self.assertTrue(self.server.retried)
+        for flags in (["-fsSLm2.5"], ["-fsSL", "-m", "2.5"], ["-fsSL", "--max-time=2.5"]):
+            parsed = guard.download_args("curl", [*flags, self.url])[0]
+            self.assertEqual(parsed, ["-fsSL", "--max-time", "2.5"])
+        for flags in (["--retry"], ["--retry="], ["--retry", "1.5"], ["--retry=-3"],
+                      ["--connect-timeout", "-K"], ["--max-time=nan"], ["-m2oFILE"]):
+            with self.assertRaises(guard.Denied):
+                guard.download_args("curl", [self.url, *flags])
+        with self.assertRaises(guard.Denied):
+            guard.download_args("wget", ["--retry", "3", self.url])
 
     def test_redirect(self):
         path = self.base/"redirect"

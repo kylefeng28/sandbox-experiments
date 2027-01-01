@@ -308,10 +308,26 @@ def download_args(name, args):
     flags = []
     args = iter(args)
     for arg in args:
-        combined = re.fullmatch(r"-([fsSL]+)([oO].*)" if curl else r"-(q)(O.*)", arg)
+        combined = re.fullmatch(r"-([fsSL]+)([oOm].*)" if curl else r"-(q)(O.*)", arg)
         if combined:
             flags.append("-" + combined[1])
             arg = "-" + combined[2]
+        if curl:
+            if arg.startswith("-m"):
+                option, value = "--max-time", arg[2:] or None
+            else:
+                option, equals, value = arg.partition("=")
+                if not equals:
+                    value = None
+            if option in ("--retry", "--retry-delay", "--retry-max-time",
+                          "--connect-timeout", "--max-time"):
+                if value is None:
+                    value = next(args, "")
+                pattern = r"[0-9]+" if option.startswith("--retry") else r"[0-9]+(?:\.[0-9]+)?"
+                if not re.fullmatch(pattern, value):
+                    raise Denied(f"invalid or missing value for {option}")
+                flags.extend([option, value])
+                continue
         if arg in (short, long) or arg.startswith((short, long + "=")) or (
                 curl and arg in ("-O", "--remote-name")):
             if output is not None:

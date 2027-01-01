@@ -297,11 +297,17 @@ its entries have no scope. Reapprove reviewed scripts in the new installation.
 ### Supported subset and trade-offs
 
 - One ASCII HTTP(S) URL. curl accepts `-fsSL`, `-o`, `-O` and long equivalents.
+  Also supports retry and timeout options such as `--retry`, `--connect-timeout`, `--max-time`.
+  Connection and transfer timeouts accept decimal seconds, including `-m 2.5`.
+  Retry counts, `--retry-delay` and `--retry-max-time` take nonnegative integers.
+  Long timing and retry options also accept `--option=value`.
+  As with curl piped directly to another command,
+  partial bytes from a failed attempt can remain in the buffered stream.
   GNU wget accepts `-q`, `-nv`, `-O` and simple remote names. Use `-O -` for
   wget stdout. Explicit names handle unusual URL basenames. Config files,
   multi-transfer options and unsupported flags are refused. curl forces
   HTTP failure handling and disables URL globbing. Inputs are limited to
-  16 MiB each. Live streams wait for EOF, with no download deadline.
+  16 MiB each. Live streams wait for EOF, with no download deadline by default.
 - Installed when available: sh/bash/zsh/fish and python/python3 (`-c`),
   Lua (`-e`), Node (`-e/-p`), Perl (`-e/-E`). Use separate code arguments.
   Common simple flags and Bash `-ec`, `-s -- args` work. Module loaders,
