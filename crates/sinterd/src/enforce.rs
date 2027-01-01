@@ -8,6 +8,7 @@ use serde_json::json;
 use sinter_fanotify::{Enforcer, Monitor, PermissionEvent};
 use sinter_measure::measure;
 use sinter_policy::{Decision, Mode, Request, evaluate_with_compilers};
+use sinterd::config::{Config, Policy};
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -22,13 +23,26 @@ use std::{
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Client {
-    Lockdown,
+    Lockdown { developer: Option<u32> },
     Standalone(u32),
-    Interactive(u32),
-    Developer(u32),
+}
+
+fn service_policy() -> Option<Policy> {
+    match Config::load() {
+        Ok(config) if config.client.mode == Mode::Standalone => return Some(config.policy),
+        Ok(config) => eprintln!(
+            "sinterd: configured {:?}, guarded service will only monitor",
+            config.client.mode
+        ),
+        Err(e) => eprintln!("sinterd: invalid configuration ({e}), monitoring only"),
+    }
+    None
 }
 
 pub fn service(path: &Path) -> io::Result<()> {
+    if service_policy().is_none() {
+        return crate::monitor(path);
+    }
     let Some(user) = boot::standalone_uid() else {
         return crate::monitor(path);
     };
@@ -49,9 +63,11 @@ pub fn service(path: &Path) -> io::Result<()> {
     }
     drop(monitor);
     // Consent or policy may have changed while the machine was at the greeter.
-    if boot::standalone_uid() == Some(user) {
+    if let (true, Some(policy)) = (boot::standalone_uid() == Some(user), service_policy()) {
         match Rules::load() {
-            Ok(rules) if rules.has_baseline() => return run(path, rules, Client::Standalone(user)),
+            Ok(rules) if rules.has_baseline() => {
+                return run(path, rules, Client::Standalone(user), policy);
+            }
             Ok(_) => eprintln!("sinterd: missing bootstrap rules, monitoring only"),
             Err(e) => eprintln!("sinterd: cannot load policy ({e}), monitoring only"),
         }
@@ -102,6 +118,7 @@ fn ordinary(file: &File) -> bool {
 struct State {
     rules: Rules,
     client: Client,
+    policy: Policy,
     builds: Option<Builds>,
     saved: Mutex<Vec<(u32, String, Hash)>>,
     prompting: AtomicBool,
@@ -128,7 +145,6 @@ impl State {
         }
         let mode = match self.client {
             Client::Standalone(uid) if account == Some(uid) => Mode::Standalone,
-            Client::Interactive(uid) if account == Some(uid) => Mode::Interactive,
             _ => Mode::Lockdown,
         };
         let request = Request {
@@ -136,7 +152,8 @@ impl State {
             sha256: Some(digest),
             trusted_publisher: publisher,
             uid: account.unwrap_or(0),
-            can_prompt: matches!(mode, Mode::Standalone | Mode::Interactive),
+            can_prompt: mode == Mode::Standalone,
+            require_trusted_publisher: self.policy.require_trusted_publisher,
         };
         let output = account.and_then(|user| self.builds.as_ref()?.lookup(file, user, digest));
         let approvals = r.approvals(&digest);
@@ -156,7 +173,7 @@ impl State {
         };
         let signer = match publisher {
             Some(key) => key,
-            None if mode == Mode::Standalone => {
+            None if decision == Decision::Prompt => {
                 if r.standalone.contains(&(user, digest)) {
                     return (true, "standalone_saved");
                 }
@@ -201,14 +218,17 @@ impl State {
     }
 }
 
-pub fn run(path: &Path, rules: Rules, client: Client) -> io::Result<()> {
+pub fn run(path: &Path, rules: Rules, client: Client, policy: Policy) -> io::Result<()> {
     let builds = match client {
-        Client::Developer(uid) => Some(Builds::start(path, uid, &rules)?),
+        Client::Lockdown {
+            developer: Some(uid),
+        } => Some(Builds::start(path, uid, &rules)?),
         _ => None,
     };
     let state = Arc::new(State {
         rules,
         client,
+        policy,
         builds,
         saved: Mutex::default(),
         prompting: AtomicBool::new(false),
@@ -276,7 +296,8 @@ mod tests {
             .unwrap();
         let mut state = State {
             rules,
-            client: Client::Lockdown,
+            client: Client::Lockdown { developer: None },
+            policy: Policy::default(),
             builds: None,
             saved: Mutex::default(),
             prompting: AtomicBool::new(false),

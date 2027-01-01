@@ -1,8 +1,8 @@
 # Sinter architecture
 
-Sinter aims to answer two questions before launching a program. Who vouched for these bytes? Has this exact version been approved for this user? The default policy requires both. Developer mode can explicitly delegate approval of local builds. A trusted publisher can ship a compromised update, and a familiar filename can point to entirely different code.
+Sinter aims to answer two questions before launching a program. Who vouched for these bytes? Has this exact version been approved for this user? Standalone can require both with `policy.require_trusted_publisher = true`. A compiler rule with output tracking enabled can explicitly delegate approval of local builds. A trusted publisher can ship a compromised update, and a familiar filename can point to entirely different code.
 
-This is the target design. [TASKS.md](TASKS.md) tracks what actually works. The current prototype uses protected text files, Unix peer credentials and a Python GTK 4 agent. See [enforcement](ENFORCEMENT.md) and [package enrollment](ENROLLMENT.md) for the implemented behavior. SQLite, D-Bus, Polkit and RPM support remain design goals. Start on a disposable VM with local filesystems and direct executable launches. Monitor mode is the default. Enforcement requires explicit operator action after reviewing coverage and bootstrap rules.
+This is the target design. [TASKS.md](TASKS.md) tracks what actually works. The current prototype uses protected text files, Unix peer credentials and a Python GTK 4 agent. See [enforcement](ENFORCEMENT.md) and [package enrollment](ENROLLMENT.md) for the implemented behavior. SQLite, D-Bus, Polkit and RPM support remain design goals. Start on a disposable VM with local filesystems and direct executable launches. The service starts in monitor mode. Enforcement requires explicit operator action after reviewing coverage and bootstrap rules.
 
 ## Decision contract
 
@@ -13,10 +13,10 @@ Evaluate rows in order. Monitor allows everything and logs system-wide policy st
 | Administrator block, revoked signer or blocked digest | Deny |
 | Explicit local administrator digest exception or eligible developer build | Allow within the authorized scope |
 | Measurement failed or recorded publisher disabled | Deny without prompting |
-| No publisher record, eligible standalone account | Honor a matching account hash grant or prompt |
-| No publisher record in other modes | Deny without prompting |
+| No publisher record, eligible standalone account and publisher requirement off | Honor a matching account hash grant or prompt |
+| No publisher record in all other cases | Deny without prompting |
 | Matching approval for publisher, SHA-256 and authorized scope | Allow |
-| New digest from a trusted publisher, eligible interactive session | Ask in standalone or interactive mode |
+| New digest from a trusted publisher, eligible interactive session | Ask in standalone |
 | Anything else, including an unanswered prompt or lockdown cache miss | Deny |
 
 A new build gets a new decision even when installed in place. Package and local approvals follow the digest across paths. A developer build grant also requires the original inode. Renaming alone cannot establish trust. Keep policy, persistent approvals, cached measurements and audit history separate. On policy changes re-evaluate pending requests and invalidate stale decisions. Never cache a one-time grant.
@@ -46,7 +46,7 @@ Show the escaped executable path, verified signer, package and version when avai
 
 Bind responses to unique expiring requests. Reject replay, wrong-session replies and stale policy versions. Deny on timeout, disconnect or failed persistence. Never route privileged or background jobs to an arbitrary desktop. Rate-limit requests and bound outstanding descriptors. Keep unrelated launches moving while a user decides.
 
-## Developer mode and transitive allowlisting
+## Compiler output trust and transitive allowlisting
 
 Developer workstations rebuild tools frequently. For example, a Neovim or VS Code extension may compile and immediately start a new helper after every update. An administrator can opt a particular account and toolchain into **transitive allowlisting**. This is a deliberate exception to the two normal checks. A verified local build can substitute for both vendor provenance and manual hash approval. Keep it off by default.
 

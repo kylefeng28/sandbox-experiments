@@ -90,7 +90,7 @@ A terminal has one foreground process group. A process can hold an open descript
 
 Each [tmux pane](https://man.openbsd.org/tmux.1) has its own PTY. A persistent server can outlive the original SSH login, and several clients can view one pane. Pane identity alone cannot establish which person is answering. Require a dedicated integration for reliable client attribution and invalidate outstanding requests on detach or reattach. Never inject answers with send-keys.
 
-[Neovim's terminal emulator](https://neovim.io/doc/user/terminal/) forwards input to a nested program. An external prompt on the editor's raw-mode terminal can corrupt the screen or turn an approval key into an editing command. A future adapter should display a native asynchronous modal, capture only explicit choices and restore focus. For frequently rebuilt helpers, consider [developer mode](ENFORCEMENT.md#developer-builds) instead.
+[Neovim's terminal emulator](https://neovim.io/doc/user/terminal/) forwards input to a nested program. An external prompt on the editor's raw-mode terminal can corrupt the screen or turn an approval key into an editing command. A future adapter should display a native asynchronous modal, capture only explicit choices and restore focus. For frequently rebuilt helpers, consider [compiler output trust](ENFORCEMENT.md#developer-builds) instead.
 
 ## Mechanism options
 

@@ -6,20 +6,21 @@ use enforce::Client;
 use serde_json::{Value, json};
 use sinter_fanotify::{Event, Monitor};
 use sinter_measure::measure;
-use sinterd::rules;
+use sinter_policy::Mode;
+use sinterd::{config::Config, rules};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::path::Path;
 
-const USAGE: &str = "Usage: sinterd monitor MOUNT_PATH
-       sinterd lockdown MOUNT_PATH
+const USAGE: &str = "Usage: sinterd run MOUNT_PATH [UID]
+       sinterd monitor MOUNT_PATH
+       sinterd lockdown MOUNT_PATH [--developer UID]
        sinterd standalone MOUNT_PATH UID
-       sinterd interactive MOUNT_PATH UID
-       sinterd developer MOUNT_PATH UID
        sinterd service MOUNT_PATH
 
 Each mount command covers the entire containing mount.
-Monitor only observes. Lockdown, standalone, interactive and developer block immediately.
+Run reads /etc/sinter/config.toml. Standalone requires a non-root UID.
+Monitor only observes. Foreground lockdown and standalone block immediately.
 Service monitors until reboot, standalone confirmation and desktop readiness.";
 
 fn audit(event: Event) -> Value {
@@ -68,6 +69,15 @@ fn monitor(path: &Path) -> io::Result<()> {
     }
 }
 
+fn lockdown(path: &Path, developer: Option<u32>) -> io::Result<()> {
+    enforce::run(
+        path,
+        rules::Rules::load()?,
+        Client::Lockdown { developer },
+        Config::load()?.policy,
+    )
+}
+
 fn run() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
@@ -77,22 +87,41 @@ fn run() -> io::Result<()> {
         (Some("--help" | "-h"), None, None) => writeln!(out, "{USAGE}"),
         (Some("monitor"), Some(path), None) => monitor(Path::new(&path)),
         (Some("service"), Some(path), None) => enforce::service(Path::new(&path)),
-        (Some("lockdown"), Some(path), None) => {
-            enforce::run(Path::new(&path), rules::Rules::load()?, Client::Lockdown)
+        (Some("interactive"), ..) => Err(io::Error::other(
+            "use standalone with [policy] require_trusted_publisher = true in /etc/sinter/config.toml",
+        )),
+        (Some("lockdown"), Some(path), Some(flag)) if flag == "--developer" => {
+            let user = args.next().ok_or_else(|| io::Error::other(USAGE))?;
+            if args.next().is_some() {
+                return Err(io::Error::other(USAGE));
+            }
+            let uid = rules::account(user.to_str().unwrap_or(""))?;
+            lockdown(Path::new(&path), Some(uid))
         }
-        (Some(mode @ ("standalone" | "interactive" | "developer")), Some(path), Some(user))
+        // Preserve the old opt-in invocation without a separate client mode.
+        (Some("developer"), Some(path), Some(user)) if args.next().is_none() => lockdown(
+            Path::new(&path),
+            Some(rules::account(user.to_str().unwrap_or(""))?),
+        ),
+        (Some(command @ ("run" | "standalone" | "lockdown")), Some(path), user)
             if args.next().is_none() =>
         {
-            let uid = rules::account(user.to_str().unwrap_or(""))?;
-            enforce::run(
-                Path::new(&path),
-                rules::Rules::load()?,
-                match mode {
-                    "standalone" => Client::Standalone(uid),
-                    "interactive" => Client::Interactive(uid),
-                    _ => Client::Developer(uid),
-                },
-            )
+            let config = Config::load()?;
+            let path = Path::new(&path);
+            let mode = match command {
+                "standalone" => Mode::Standalone,
+                "lockdown" => Mode::Lockdown,
+                _ => config.client.mode,
+            };
+            let client = match (mode, user) {
+                (Mode::Monitor, None) => return monitor(path),
+                (Mode::Lockdown, None) => Client::Lockdown { developer: None },
+                (Mode::Standalone, Some(user)) => {
+                    Client::Standalone(rules::account(user.to_str().unwrap_or(""))?)
+                }
+                _ => return Err(io::Error::other(USAGE)),
+            };
+            enforce::run(path, rules::Rules::load()?, client, config.policy)
         }
         _ => Err(io::Error::new(io::ErrorKind::InvalidInput, USAGE)),
     }

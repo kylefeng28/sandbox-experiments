@@ -3,14 +3,14 @@
 //! neither grants trust from observation nor persists interactive decisions.
 #![forbid(unsafe_code)]
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Mode {
     /// Report what lockdown would do, without prompting or denying execution.
     #[default]
     Monitor,
     Lockdown,
-    Interactive,
-    /// Permit prompts for previously unseen hashes, even without a publisher.
+    /// Prompt for eligible unknowns according to the publisher requirement.
     Standalone,
 }
 
@@ -65,6 +65,8 @@ pub struct Request<'a> {
     pub uid: u32,
     /// False for ineligible sessions and after an unanswered prompt.
     pub can_prompt: bool,
+    /// Require verified provenance before allowing a user decision.
+    pub require_trusted_publisher: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,7 +127,11 @@ pub fn evaluate_with_compilers(
     }
 
     let Some(signer) = request.trusted_publisher.filter(|id| !id.trim().is_empty()) else {
-        if mode == Mode::Standalone && request.can_prompt && request.trusted_publisher.is_none() {
+        if mode == Mode::Standalone
+            && request.can_prompt
+            && !request.require_trusted_publisher
+            && request.trusted_publisher.is_none()
+        {
             return Decision::Prompt;
         }
         return deny(Denial::UntrustedPublisher);
@@ -138,7 +144,7 @@ pub fn evaluate_with_compilers(
     }) {
         return Decision::Allow;
     }
-    if matches!(mode, Mode::Interactive | Mode::Standalone) && request.can_prompt {
+    if mode == Mode::Standalone && request.can_prompt {
         return Decision::Prompt;
     }
     deny(Denial::MissingApproval)
@@ -151,6 +157,7 @@ mod tests {
     #[test]
     fn standalone_prompts_for_unknown_hashes_only_when_eligible() {
         let mut request = Request {
+            require_trusted_publisher: false,
             trusted_publisher: None,
             ..REQUEST
         };
@@ -177,6 +184,7 @@ mod tests {
         trusted_publisher: Some("rpm:key-a"),
         uid: 1000,
         can_prompt: true,
+        require_trusted_publisher: true,
     };
     const APPROVAL: Approval<'static> = Approval {
         publisher: "rpm:key-a",
@@ -198,7 +206,7 @@ mod tests {
                     ..REQUEST
                 };
                 let reason = Denial::Blocked(block);
-                for mode in [Mode::Lockdown, Mode::Interactive] {
+                for mode in [Mode::Lockdown, Mode::Standalone] {
                     assert_eq!(
                         evaluate(mode, &request, &[APPROVAL]),
                         Decision::Deny(reason)
@@ -219,7 +227,7 @@ mod tests {
             ..REQUEST
         };
         assert_eq!(
-            evaluate(Mode::Interactive, &unmeasured, &[APPROVAL]),
+            evaluate(Mode::Standalone, &unmeasured, &[APPROVAL]),
             Decision::Deny(Denial::MissingMeasurement)
         );
         for trusted_publisher in [None, Some(""), Some(" ")] {
@@ -228,7 +236,7 @@ mod tests {
                 ..REQUEST
             };
             assert_eq!(
-                evaluate(Mode::Interactive, &request, &[APPROVAL]),
+                evaluate(Mode::Standalone, &request, &[APPROVAL]),
                 Decision::Deny(Denial::UntrustedPublisher)
             );
         }
@@ -255,7 +263,7 @@ mod tests {
             Decision::Deny(Denial::MissingApproval)
         );
         for scope in [Scope::System, Scope::Account(1000)] {
-            for mode in [Mode::Monitor, Mode::Lockdown, Mode::Interactive] {
+            for mode in [Mode::Monitor, Mode::Lockdown, Mode::Standalone] {
                 assert_eq!(
                     evaluate(mode, &REQUEST, &[Approval { scope, ..APPROVAL }]),
                     Decision::Allow
@@ -265,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn only_eligible_interactive_misses_prompt() {
+    fn only_eligible_standalone_misses_prompt() {
         let reason = Denial::MissingApproval;
         assert_eq!(
             evaluate(Mode::default(), &REQUEST, &[]),
@@ -275,13 +283,13 @@ mod tests {
             evaluate(Mode::Lockdown, &REQUEST, &[]),
             Decision::Deny(reason)
         );
-        assert_eq!(evaluate(Mode::Interactive, &REQUEST, &[]), Decision::Prompt);
+        assert_eq!(evaluate(Mode::Standalone, &REQUEST, &[]), Decision::Prompt);
         let unavailable = Request {
             can_prompt: false,
             ..REQUEST
         };
         assert_eq!(
-            evaluate(Mode::Interactive, &unavailable, &[]),
+            evaluate(Mode::Standalone, &unavailable, &[]),
             Decision::Deny(reason)
         );
     }
@@ -324,7 +332,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                evaluate_with_compilers(Mode::Interactive, &UNSIGNED, &[], rules, evidence),
+                evaluate_with_compilers(Mode::Standalone, &UNSIGNED, &[], rules, evidence),
                 deny
             );
         }

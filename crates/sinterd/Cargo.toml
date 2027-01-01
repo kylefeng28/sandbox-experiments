@@ -11,3 +11,5 @@ sinter-fanotify = { path = "../sinter-fanotify" }
 sinter-policy = { path = "../sinter-policy" }
 libc = "0.2"
 socket2 = "0.6"
+serde = { version = "1", features = ["derive"] }
+toml = { version = "0.8", default-features = false, features = ["parse"] }

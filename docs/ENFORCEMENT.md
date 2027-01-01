@@ -36,17 +36,27 @@ The daemon reads /etc/sinter/policy at startup. Files and parent directories mus
 | `publisher KEY` | Enable a verified signing identity |
 | `verified KEY DIGEST` | Bind measured bytes to the identity established during enrollment |
 | `approve KEY DIGEST` | Approve a verified digest system-wide while its publisher remains trusted |
-| `compiler UID DIGEST GENERATION` | Delegate output trust to an approved writer for one non-root account in developer mode |
+| `compiler UID DIGEST GENERATION` | Delegate output trust to an approved writer for one non-root account with `--developer` |
 
 Rules are independent of path. Remove obsolete approvals on upgrades. To revoke an identity, remove its publisher line and review independent local exceptions. To block specific bytes through every route, add a deny. Restart the daemon after edits. Existing processes continue running.
+
+## Client settings
+
+`sinterd run MOUNT_PATH [UID]` reads the optional [configuration](../packaging/config.toml.example) at `/etc/sinter/config.toml`. Use a root-owned regular file with mode `0600`. Check it alongside the baseline with `sudo sinterctl check-policy` and restart after editing.
+
+- `monitor` observes the mount. Omit the UID.
+- `standalone` is the default for `run`. Supply the non-root desktop UID.
+- `lockdown` blocks unknown launches immediately. Omit the UID.
+
+Named foreground commands select their own mode. Foreground enforcement skips the service readiness checks. Test only on a disposable VM mount.
+
+To migrate from `interactive`, set `require_trusted_publisher = true` under `[policy]` before launching `standalone`. This denies unknown publishers without prompting and ignores saved `user-hash` approvals. Setting it back to `false` (the default) restores those approvals. Explicit administrator exceptions and delegated compiler grants remain independent.
 
 ## Interactive approvals
 
 Standalone prompts for unknown hashes. Start the agent below, then run `mountpoint -q /mnt/sinter-test && sudo ./target/release/sinterd standalone /mnt/sinter-test "$(id -u)"` to try the modified test copy as your desktop user. The foreground command starts immediately. The [systemd service](SERVICE.md) adds reboot, confirmation and agent readiness checks.
 
 Always allow for an unknown publisher saves a `user-hash UID DIGEST` entry. It is valid only in standalone for that account. A known but disabled publisher and explicit digest blocks cannot be overridden. A prompt authenticates the account socket. It does not verify human presence with a password or security key.
-
-The existing `interactive` command provides a more restrictive option for verified publishers.
 
 Use an ordinary graphical account with Python 3, PyGObject and GTK 4. Start the desktop agent **without sudo** before enabling enforcement. The agent must be able to bind /run/user/UID/sinterd.sock. If a previous agent was killed, check for a stale socket before starting another.
 
@@ -57,12 +67,12 @@ python3 -I tools/sinter-dialog.py
 In another terminal, select a package using a [verified enrollment source](ENROLLMENT.md) with `--apply --verify-only`. Choose a digest without an existing local or system approval. Copy that executable unchanged onto the test mount. Start with the UID of your graphical user.
 
 ```sh
-mountpoint -q /mnt/sinter-test && sudo ./target/release/sinterd interactive /mnt/sinter-test "$(id -u)"
+mountpoint -q /mnt/sinter-test && sudo ./target/release/sinterd standalone /mnt/sinter-test "$(id -u)"
 ```
 
 Launch the copy as that user. **No** rejects this launch. **Run once** answers a single kernel event. **Always allow** appends a publisher, digest and UID approval to /etc/sinter/approvals. Remove the corresponding user line while the daemon is stopped to revoke it. The file is separate from package enrollment. Publisher-bound account approvals apply in subsequent enforcement modes while the signer remains trusted.
 
-Only the interactive command requires a trusted publisher for every prompt. The daemon accepts one outstanding dialog. Additional prompt requests, missing agents, disconnects and timeouts deny the attempt. The response window is 30 seconds. Both endpoints check Unix peer credentials. This is account-level trust. Any process controlling that account could impersonate the agent, and background jobs under the same UID can trigger prompts. There is no desktop session isolation or Polkit challenge yet. Root, mismatched UID credentials, permitted capabilities, set-ID files and detected file capabilities are excluded from account grants.
+The daemon accepts one outstanding dialog. Additional prompt requests, missing agents, disconnects and timeouts deny the attempt. The response window is 30 seconds. Both endpoints check Unix peer credentials. This is account-level trust. Any process controlling that account could impersonate the agent, and background jobs under the same UID can trigger prompts. There is no desktop session isolation or Polkit challenge yet. Root, mismatched UID credentials, permitted capabilities, set-ID files and detected file capabilities are excluded from account grants.
 
 ## Developer builds
 
@@ -70,7 +80,7 @@ Enable only for a trusted developer who may already run arbitrary code. The goal
 
 1. Identify the final writer, which may be ld, ld.lld, rust-lld or Go's link tool. Approve its exact digest system-wide through verified enrollment or a reviewed local exception. Approve any other executables needed on the selected mount separately.
 2. Add a compiler line to the policy with the numeric developer UID, final writer SHA-256 and an integer generation. Increase the generation when replacing a rule. The compiler and output must both be on the selected mount. Do not delegate to a shell, editor or copier.
-3. Run `sudo ./target/release/sinterd developer MOUNT_PATH "$(id -u)"` with the actual test mount. Build and run as that account. Look for the decision reason `developer_build`. This mode applies lockdown to other unknown executables and never prompts.
+3. Run `sudo ./target/release/sinterd lockdown MOUNT_PATH --developer "$(id -u)"` with the actual test mount. Build and run as that account. Look for the decision reason `developer_build`. Other unknown executables remain blocked without prompts. The old `developer MOUNT_PATH UID` invocation remains an alias.
 
 The tracker matches an approved launch to a process start time, account and executable inode. It looks for a modification or an initially zeroed header followed by a writable close by the same live writer. The resulting ELF must match the device, inode, owner and remeasured digest. An atomic rename on the same filesystem can preserve the grant. A copy to another inode cannot. Grants are memory-only. Restarting clears them. Lost event ordering, fast writer exit, queue pressure, unobserved memory-mapped changes and cross-mount installs can prevent attribution. Other processes may also modify a file, so this heuristic cannot establish exclusive authorship. Only explicit compiler rules can delegate trust.
 

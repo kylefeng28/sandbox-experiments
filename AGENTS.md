@@ -27,10 +27,10 @@ The Cargo workspace uses Rust edition 2024. Use [sinterd](crates/sinterd/src/mai
 ## Behavior to preserve
 
 - **Monitor** allows all executions, including explicitly blocked hashes, and reports system policy status when available. Observation never creates trust.
-- **Standalone** prompts the selected ordinary account for eligible unknown binaries, including unsigned ones. **Interactive** retains the stricter verified-publisher requirement. **Lockdown** denies unknowns without prompting. Explicit digest denies take precedence in every enforcing mode.
+- **Standalone** prompts the selected ordinary account for eligible unknown binaries, including unsigned ones by default. The [publisher setting](packaging/config.toml.example) gates both prompts and saved unsigned grants. **Lockdown** denies unknowns without prompting. Explicit digest denies take precedence in every enforcing mode.
 - **Service startup** begins in monitor mode. Standalone activation requires a different boot from installation, explicit installation-specific consent for a non-root UID, a usable policy and a responding desktop agent. Missing or legacy consent leaves monitoring active. Losing the agent after activation does not disable enforcement. Keep strict lockdown an explicit foreground choice.
 - **Approvals** bind Run once to one pending event. Always allow persists an account-scoped decision. Unsigned grants apply only in standalone. Authenticate both Unix peers, recheck the file and caller before approving, and deny on timeout or failed persistence. A matching UID alone cannot identify a login session or prove human presence.
-- **Developer mode** delegates to explicitly authorized final writers. Compiler permission alone grants no output trust. Correlation is best effort, grants are in memory and generated programs do not inherit compiler authority. Test changed bytes, account boundaries, merged events and overflow.
+- **Compiler output trust** (`lockdown --developer`) delegates to explicitly authorized final writers. Compiler permission alone grants no output trust. Correlation is best effort, grants are in memory and generated programs do not inherit compiler authority. Test changed bytes, account boundaries, merged events and overflow.
 
 ## Security and implementation notes
 

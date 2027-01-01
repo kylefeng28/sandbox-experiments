@@ -34,3 +34,20 @@ fn commands_are_separate_and_errors_go_to_stderr() {
         assert!(result.stdout.is_empty() && !result.stderr.is_empty());
     }
 }
+
+#[test]
+fn retired_interactive_command_explains_how_to_preserve_strict_approvals() {
+    let help = Command::new(DAEMON).arg("--help").output().unwrap();
+    let usage = String::from_utf8(help.stdout).unwrap();
+    for option in ["monitor", "standalone", "lockdown", "--developer"] {
+        assert!(usage.contains(option));
+    }
+    assert!(!usage.contains("interactive"));
+    let result = Command::new(DAEMON)
+        .args(["interactive", "/nonexistent-sinter-test", "1000"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let error = String::from_utf8(result.stderr).unwrap();
+    assert!(error.contains("standalone") && error.contains("require_trusted_publisher = true"));
+}

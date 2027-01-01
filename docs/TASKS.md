@@ -30,6 +30,7 @@ Exit when a changed binary loses approval and an untrusted signer cannot be appr
 
 - [x] Implement permission responses, bounded workers and descriptor cleanup. Exercise allow and deny in QEMU.
 - [x] Add systemd installation, reboot and explicit consent checks, policy preflight and recovery instructions.
+- [x] Consolidate prompts under standalone and gate unsigned prompts and saved account grants with `require_trusted_publisher`.
 - [x] Default the service to guarded standalone with a desktop readiness probe and separate account hash grants.
 - [ ] Test a complete systemd reboot, graphical login and offline recovery.
 - [ ] Bound slow file reads and logging latency.
@@ -59,7 +60,7 @@ Exit when Run once cannot authorize a second launch and Always allow survives re
 - [ ] Persist scoped build evidence. Add enrollment, revocation, expiry, audit reasons and a purge command.
 - [ ] Exercise VS Code and Neovim helper rebuilds and immediate launches. Test downloads, edits, other accounts, privilege transitions and recursive grants.
 
-Exit when successive verified local rebuilds execute without prompts and unrelated files receive no exception. See [developer mode](ARCHITECTURE.md#developer-mode-and-transitive-allowlisting).
+Exit when successive verified local rebuilds execute without prompts and unrelated files receive no exception. See [compiler output trust](ARCHITECTURE.md#compiler-output-trust-and-transitive-allowlisting).
 
 ## M6 — Harden coverage
 
@@ -70,4 +71,4 @@ Exit when successive verified local rebuilds execute without prompts and unrelat
 
 ## Validation notes
 
-A QEMU guest exercised real execution opens with a scripted peer for all three dialog answers. A saved decision survived restart and did not extend to root. Separate GTK tests exercised each button. The service command stayed observational on a same-boot record and activated standalone only after a simulated earlier installation boot, explicit standalone approval and an agent handshake. Old lockdown consent was ignored. The foreground lockdown command rejected a standalone-only hash grant. Rust LLD produced two accepted outputs with and without its mmap output option. These checks used a test mount and synthetic policy. They do not establish full desktop or boot coverage.
+A QEMU guest exercised real execution opens with a scripted peer for all three dialog answers. A saved decision survived restart and did not extend to root. Separate GTK tests exercised each button. The service command stayed observational on a same-boot record and activated standalone only after a simulated earlier installation boot, explicit standalone approval and an agent handshake. Old lockdown consent was ignored. Foreground lockdown and publisher-required standalone each rejected a saved unsigned grant. The service stayed in monitor mode with lockdown selected or malformed TOML. Rust LLD produced two accepted outputs with and without its mmap output option. These checks used a test mount and synthetic policy. They do not establish full desktop or boot coverage.

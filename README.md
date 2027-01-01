@@ -11,12 +11,28 @@ Sinter is an experimental application control system for Linux. It monitors exec
 | File inspection and live JSON monitoring | Available on Linux, one mount per process |
 | Foreground lockdown | Denies unapproved execution opens on the selected mount |
 | [Package enrollment](docs/ENROLLMENT.md) | Prioritized review by package or group. Local exceptions, pinned Arch packages, APT metadata and Cosign manifests |
-| [Standalone mode](docs/ENFORCEMENT.md#interactive-approvals) | Prompts one desktop account for unknown binaries, including those without a known publisher. The interactive command retains its verified-publisher requirement. |
-| [Developer mode](docs/ENFORCEMENT.md#developer-builds) | Experimental, automatic in-memory grants for observed compiler outputs |
+| [Standalone mode](docs/ENFORCEMENT.md#interactive-approvals) | Prompts one desktop account for unknown binaries, including unsigned binaries by default. |
+| [Compiler output trust](docs/ENFORCEMENT.md#developer-builds) | Experimental, automatic in-memory grants for observed compiler outputs |
 | [systemd service](docs/SERVICE.md) | Defaults to standalone after reboot, explicit confirmation and desktop readiness. Monitors while waiting. |
 | Continuous kernel protection, fleet management and session-level authentication | Planned |
 
 See the [milestones](docs/TASKS.md), [changelog](docs/CHANGELOG.md) and [architecture](docs/ARCHITECTURE.md).
+
+## Client modes
+
+`monitor` allows and logs execution. `standalone` asks the selected user about eligible unknown binaries. `lockdown` denies unknown binaries without prompting and is available only in the foreground.
+
+The optional [configuration file](packaging/config.toml.example) at `/etc/sinter/config.toml` defaults to standalone with `require_trusted_publisher = false`. To keep the former `interactive` behavior, use standalone with these settings and restart the daemon.
+
+```toml
+[client]
+mode = "standalone"
+
+[policy]
+require_trusted_publisher = true
+```
+
+This skips unsigned prompts and ignores saved unsigned account approvals. The [systemd safeguards](docs/SERVICE.md) still apply.
 
 ## Build and inspect a file
 

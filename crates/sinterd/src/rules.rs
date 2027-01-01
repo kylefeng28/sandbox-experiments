@@ -29,7 +29,7 @@ fn signer(value: &str) -> io::Result<String> {
     hash(value).map(hex::encode)
 }
 
-fn protected(path: &Path) -> io::Result<String> {
+pub(crate) fn protected(path: &Path) -> io::Result<String> {
     for item in path.ancestors().skip(1) {
         let m = fs::symlink_metadata(item)?;
         if !m.is_dir() || m.uid() != 0 || m.mode() & 0o022 != 0 {

@@ -15,12 +15,14 @@ fn run() -> io::Result<()> {
     match (command, args.next(), args.next()) {
         (Some("--help" | "-h"), None, None) => writeln!(out, "{USAGE}"),
         (Some("check-policy"), None, None) => {
+            let config = sinterd::config::Config::load()?;
             if !rules::Rules::load()?.has_baseline() {
                 return Err(io::Error::other("no system-wide approvals"));
             }
             writeln!(
                 out,
-                "Policy parsed. At least one system approval exists. Boot and login coverage still require review."
+                "Policy parsed. Configured mode: {:?}, require_trusted_publisher = {}. At least one system approval exists. Boot and login coverage still require review.",
+                config.client.mode, config.policy.require_trusted_publisher
             )
         }
         (Some("inspect"), Some(path), None) => {

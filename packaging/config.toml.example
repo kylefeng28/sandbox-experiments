@@ -1,0 +1,9 @@
+# /etc/sinter/config.toml — optional, root-owned. Restart after editing.
+[client]
+# Foreground run accepts monitor, standalone or lockdown.
+# The guarded service can activate only standalone. Other values keep it monitoring.
+mode = "standalone"
+
+[policy]
+# Set true to require a verified, trusted publisher for standalone approvals.
+require_trusted_publisher = false
