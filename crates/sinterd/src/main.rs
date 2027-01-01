@@ -1,3 +1,8 @@
+mod boot;
+mod builds;
+mod dialog;
+mod enforce;
+mod rules;
 use sinter_fanotify::{Event, Monitor};
 use sinter_measure::measure;
 use serde_json::{Value, json};
@@ -6,7 +11,17 @@ use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::path::Path;
 
-const USAGE: &str = "Usage: sinterd inspect FILE | sinterd monitor MOUNT_PATH\nmonitor observes the entire containing mount and does not block execution.";
+const USAGE: &str = "Usage: sinterd inspect FILE
+       sinterd check-policy
+       sinterd monitor MOUNT_PATH
+       sinterd lockdown MOUNT_PATH
+       sinterd interactive MOUNT_PATH UID
+       sinterd developer MOUNT_PATH UID
+       sinterd service MOUNT_PATH
+
+Each mount command covers the entire containing mount.
+Monitor only observes. Lockdown, interactive and developer block immediately.
+Service requires a reboot and explicit confirmation before lockdown.";
 
 fn audit(event: Event) -> Value {
     match event {
@@ -27,13 +42,32 @@ fn audit(event: Event) -> Value {
     }
 }
 
+fn monitor(path: &Path) -> io::Result<()> {
+    let mut monitor = Monitor::new(path)?;
+    loop {
+        let record = audit(monitor.next_event()?);
+        let mut out = io::stdout().lock();
+        writeln!(out, "{record}")?;
+        out.flush()?;
+    }
+}
+
 fn run() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
     let command = command.as_deref().and_then(|s| s.to_str());
-    let mut out = io::stdout().lock();
+    let mut out = io::stdout();
     match (command, args.next(), args.next()) {
         (Some("--help" | "-h"), None, None) => writeln!(out, "{USAGE}"),
+        (Some("check-policy"), None, None) => {
+            if !rules::Rules::load()?.has_baseline() {
+                return Err(io::Error::other("no system-wide approvals"));
+            }
+            writeln!(
+                out,
+                "Policy parsed. At least one system approval exists. Boot and login coverage still require review."
+            )
+        }
         (Some("inspect"), Some(path), None) => {
             let hash = measure(&File::open(path)?)?;
             writeln!(
@@ -42,12 +76,21 @@ fn run() -> io::Result<()> {
                 json!({"event":"inspect", "sha256":hex::encode(hash)})
             )
         }
-        (Some("monitor"), Some(path), None) => {
-            let mut monitor = Monitor::new(Path::new(&path))?;
-            loop {
-                writeln!(out, "{}", audit(monitor.next_event()?))?;
-                out.flush()?;
-            }
+        (Some("monitor"), Some(path), None) => monitor(Path::new(&path)),
+        (Some("service"), Some(path), None) => enforce::service(Path::new(&path)),
+        (Some("lockdown"), Some(path), None) => {
+            enforce::run(Path::new(&path), rules::Rules::load()?, None, None)
+        }
+        (Some(mode @ ("interactive" | "developer")), Some(path), Some(user))
+            if args.next().is_none() =>
+        {
+            let uid = rules::account(user.to_str().unwrap_or(""))?;
+            enforce::run(
+                Path::new(&path),
+                rules::Rules::load()?,
+                (mode == "interactive").then_some(uid),
+                (mode == "developer").then_some(uid),
+            )
         }
         _ => Err(io::Error::new(io::ErrorKind::InvalidInput, USAGE)),
     }

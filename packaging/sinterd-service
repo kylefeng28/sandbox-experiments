@@ -88,9 +88,10 @@ def confirm():
         raise ValueError("reboot required before confirming lockdown")
     systemctl("is-active", "--quiet")
     check_path(POLICY)
-    if not any(re.fullmatch(r"allow\s+[0-9A-Fa-f]{64}", line.partition("#")[0].strip())
+    if not any(re.fullmatch(r"(?:allow|approve\s+[0-9A-Fa-f]{64})\s+[0-9A-Fa-f]{64}", line.partition("#")[0].strip())
                for line in POLICY.read_text().splitlines()):
         raise ValueError("review and enroll a baseline policy first")
+    subprocess.run([str(BINARY), "check-policy"], check=True)
     print(WARNING, file=sys.stderr)
     if not sys.stdin.isatty() or input("Type ENABLE LOCKDOWN to confirm: ") != "ENABLE LOCKDOWN":
         raise ValueError("confirmation cancelled")

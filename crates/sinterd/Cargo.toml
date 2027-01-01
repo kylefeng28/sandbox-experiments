@@ -8,3 +8,6 @@ hex = "0.4"
 serde_json = "1"
 sinter-measure = { path = "../sinter-measure" }
 sinter-fanotify = { path = "../sinter-fanotify" }
+sinter-policy = { path = "../sinter-policy" }
+libc = "0.2"
+socket2 = "0.6"
