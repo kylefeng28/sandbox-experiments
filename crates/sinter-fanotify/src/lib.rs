@@ -1,5 +1,5 @@
-//! Linux execution-open notifications. This group never blocks an execution
-//! pending a policy response and cannot tell whether the launch succeeded.
+//! Linux mount-scoped observation and permission checks. Only an Enforcer
+//! can hold a launch for a decision. An execution open never proves success.
 
 #![cfg(target_os = "linux")]
 
@@ -21,21 +21,50 @@ pub enum Event {
     Overflow,
 }
 
-pub struct Monitor {
-    group: File,
-}
+/// Observe execution opens without blocking callers.
+pub struct Monitor(Group);
 
 impl Monitor {
-    /// Watch the entire mount containing `path`, excluding nested mounts.
-    /// This requires CAP_SYS_ADMIN. Dropping the monitor removes its mark.
+    /// Watch the containing mount, excluding nested mounts. Requires CAP_SYS_ADMIN.
     pub fn new(path: &Path) -> io::Result<Self> {
+        Group::new(path, libc::FAN_CLASS_NOTIF, libc::FAN_OPEN_EXEC).map(Self)
+    }
+
+    pub fn next_event(&mut self) -> io::Result<Event> {
+        self.0.read()
+    }
+}
+
+/// Observe writable closes for diagnostics. The returned Event::Open holds
+/// the file that was closed. A close does not establish a write, final-writer
+/// identity, or compiler provenance. Never grant an approval based on it.
+pub struct WriterMonitor(Group);
+
+impl WriterMonitor {
+    pub fn new(path: &Path) -> io::Result<Self> {
+        Group::new(path, libc::FAN_CLASS_NOTIF, libc::FAN_CLOSE_WRITE).map(Self)
+    }
+
+    pub fn next_event(&mut self) -> io::Result<Event> {
+        self.0.read()
+    }
+}
+
+struct Group {
+    group: File,
+    mask: u64,
+}
+
+impl Group {
+    fn new(path: &Path, class: libc::c_uint, mask: u64) -> io::Result<Self> {
         let path = CString::new(path.as_os_str().as_bytes())?;
         // SAFETY: Only integer flags are supplied. No optional event records
         // are requested, so each read below can use one fixed-size header.
         let fd = unsafe {
             libc::fanotify_init(
-                libc::FAN_CLASS_NOTIF | libc::FAN_CLOEXEC,
-                (libc::O_RDONLY | libc::O_CLOEXEC | libc::O_LARGEFILE) as libc::c_uint,
+                class | libc::FAN_CLOEXEC,
+                (libc::O_RDONLY | libc::O_CLOEXEC | libc::O_LARGEFILE | libc::O_NONBLOCK)
+                    as libc::c_uint,
             )
         };
         if fd < 0 {
@@ -48,7 +77,7 @@ impl Monitor {
             libc::fanotify_mark(
                 group.as_raw_fd(),
                 libc::FAN_MARK_ADD | libc::FAN_MARK_MOUNT,
-                libc::FAN_OPEN_EXEC,
+                mask,
                 libc::AT_FDCWD,
                 path.as_ptr(),
             )
@@ -56,16 +85,15 @@ impl Monitor {
         if result < 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(Self { group })
+        Ok(Self { group, mask })
     }
 
-    /// Block until one notification is available. The caller owns its file.
-    pub fn next_event(&mut self) -> io::Result<Event> {
+    fn read(&self) -> io::Result<Event> {
         // Reading a single event keeps ownership of queued descriptors in
         // the kernel even if the caller stops immediately after this read.
         let mut bytes = [0u8; size_of::<Metadata>()];
         let count = loop {
-            match self.group.read(&mut bytes) {
+            match (&self.group).read(&mut bytes) {
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 result => break result?,
             }
@@ -88,11 +116,11 @@ impl Monitor {
         // SAFETY: The private group supplies a fresh descriptor for every
         // nonnegative fd. Take ownership before any further validation.
         let file = (meta.fd >= 0).then(|| unsafe { File::from_raw_fd(meta.fd) });
-        decode(meta, file)
+        decode(self.mask, meta, file)
     }
 }
 
-fn decode(meta: Metadata, file: Option<File>) -> io::Result<Event> {
+fn decode(mask: u64, meta: Metadata, file: Option<File>) -> io::Result<Event> {
     if meta.event_len as usize != size_of::<Metadata>()
         || meta.metadata_len as usize != size_of::<Metadata>()
     {
@@ -102,7 +130,7 @@ fn decode(meta: Metadata, file: Option<File>) -> io::Result<Event> {
         ));
     }
     match (meta.mask, file) {
-        (libc::FAN_OPEN_EXEC, Some(file)) => Ok(Event::Open {
+        (kind, Some(file)) if kind == mask => Ok(Event::Open {
             pid: meta.pid,
             file,
         }),
@@ -117,6 +145,21 @@ fn decode(meta: Metadata, file: Option<File>) -> io::Result<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn decode(meta: Metadata, file: Option<File>) -> io::Result<Event> {
+        super::decode(libc::FAN_OPEN_EXEC, meta, file)
+    }
+
+    #[test]
+    fn close_monitor_is_distinct_from_execution_monitor() {
+        let header = header(libc::FAN_CLOSE_WRITE);
+        let file = || Some(File::open("/dev/null").unwrap());
+        assert!(decode(header, file()).is_err());
+        assert!(matches!(
+            super::decode(libc::FAN_CLOSE_WRITE, header, file()),
+            Ok(Event::Open { pid: 1234, .. })
+        ));
+    }
 
     fn header(mask: u64) -> Metadata {
         Metadata {
