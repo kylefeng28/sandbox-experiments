@@ -1,6 +1,6 @@
 # Sinter milestones
 
-See [architecture](ARCHITECTURE.md) for the decision contract. Check off work after review and verification. Keep VM validation separate from unit tests.
+See [architecture](ARCHITECTURE.md) for the decision contract. Check off work after review and verification. When a capability ships, update the [README](../README.md) and [changelog](CHANGELOG.md) in the same change. Keep VM validation separate from unit tests.
 
 ## M1 — Observe execution safely
 
@@ -11,6 +11,7 @@ See [architecture](ARCHITECTURE.md) for the decision contract. Check off work af
 - [x] Verify real launch events, cleanup and coverage in a disposable privileged VM.
 
 Exit when a known executable produces its expected digest without blocking launches and observation failures are visible.
+
 VM smoke test passed on Linux 6.18.69 under QEMU. BusyBox launches on the root mount matched the independently computed digest. A nested tmpfs launch was excluded, and execution continued after monitor termination. Overflow handling was unit tested.
 
 ## M2 — Evaluate trust offline
