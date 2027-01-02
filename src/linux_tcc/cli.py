@@ -1,10 +1,8 @@
 """Sign and audit local executable inventories."""
 import argparse
-import fcntl
 import os
 from pathlib import Path
 import shutil
-import stat
 import subprocess
 import sys
 
@@ -14,13 +12,15 @@ from .verification import verify
 from .packages import inventory
 from .process import run
 from .signing import load, save
+from . import storage
 
 
 def dispatch():
     parser = argparse.ArgumentParser(description=__doc__)
-    default_state = (Path("/var/lib/linux-tcc") if os.geteuid() == 0 else
-                     Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "linux-tcc")
-    parser.add_argument("--state", type=Path, default=default_state, help="private inventory directory")
+    locations = parser.add_mutually_exclusive_group()
+    locations.add_argument("--state", type=Path, help="inventory directory")
+    locations.add_argument("--system", dest="state", action="store_const", const=storage.SYSTEM,
+                           help="use the root-owned system inventory")
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init")
     init.add_argument("--manager", choices=["dpkg", "rpm", "pacman"])
@@ -49,17 +49,9 @@ def dispatch():
     os.umask(0o077)
     if os.geteuid() == 0:
         os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
-    directory = args.state
-    if args.command == "init":
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    info = directory.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        raise ValueError("state must be a private directory owned by the caller")
-    with (directory / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    directory = storage.location(args.state, args.command)
+    with storage.access(directory, args.command):
         if args.command == "init":
-            if any(p.name != "lock" for p in directory.iterdir()):
-                raise ValueError("state directory already populated")
             available = [m for m, tool in (("dpkg", "dpkg-query"), ("rpm", "rpm"), ("pacman", "pacman"))
                          if shutil.which(tool)]
             if not args.manager and len(available) != 1:
@@ -67,11 +59,13 @@ def dispatch():
             manager = args.manager or available[0]
             current = inventory(manager)
             run("openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt",
-                "rsa_keygen_bits:3072", "-out", directory / "private.pem", stderr=subprocess.PIPE)
-            run("openssl", "pkey", "-in", directory / "private.pem", "-pubout",
+                "rsa_keygen_bits:3072", "-out", storage.private_key(directory), stderr=subprocess.PIPE)
+            run("openssl", "pkey", "-in", storage.private_key(directory), "-pubout",
                 "-out", directory / "public.pem")
             save(directory, dict(schema=1, manager=manager, installed=current, approved={},
                                  skipped=sorted(current), pending=[]))
+            if directory == storage.SYSTEM:
+                storage.publish(directory)
             print(f"Recorded {len(current)} baseline packages. Run enroll to approve them.")
             return 0
         state, signature = load(directory, with_signature=True)
@@ -87,7 +81,8 @@ def dispatch():
             return 0
         options = Options(getattr(args, "mode", "auto"), getattr(args, "archives", None),
                           getattr(args, "download", False))
-        if options.archives is None:
+        shared_reader = directory == storage.SYSTEM and os.geteuid() != 0
+        if options.archives is None and not shared_reader:
             options.archives = directory / "archives"
         if options.mode == "manual":
             manual(state, args.packages, args.yes)

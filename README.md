@@ -17,7 +17,28 @@ linux-tcc verify --group base
 
 If several backends are installed, pass `init --manager pacman`, `--manager dpkg` or `--manager rpm`. Use the exact package names from `linux-tcc status`, including architecture suffixes such as coreutils.x86_64. Run `linux-tcc enroll` without package names for prioritized group review. Use y for a group, p to pick names, Enter to skip or q to finish. Add `--yes` to accept selected packages without prompting.
 
-A user inventory lives under `$XDG_STATE_HOME/linux-tcc` (default `~/.local/state/linux-tcc`). Root uses `/var/lib/linux-tcc`. Override with `linux-tcc --state /trusted/private/directory COMMAND`. Keep one inventory per backend. Old inventories load as Level 2. A personal inventory trusts your own account. Root enrollment requires root-owned files. Keep all signing keys private.
+A user inventory lives under `$XDG_STATE_HOME/linux-tcc` (default `~/.local/state/linux-tcc`). Root uses `/var/lib/linux-tcc`. Regular users without a personal state directory also use the system inventory for `verify` and `status` when it exists. Use `--system` to select it explicitly. Personal enrollment still requires a personal inventory. Override with `linux-tcc --state /trusted/private/directory COMMAND`. Keep one inventory per backend. Old inventories load as Level 2. A personal inventory trusts your own account. Root enrollment requires root-owned files. Keep all signing keys private.
+
+## Verify the system inventory without sudo
+
+```sh
+linux-tcc --system status
+linux-tcc --system verify /usr/bin/ls
+linux-tcc --system verify --local /usr/bin/ls
+```
+
+The public inventory exposes package versions, approval decisions, hashes and any manually enrolled paths to all local users. Only root can initialize, enroll, exclude or sync system state. The private key and writer lock stay inside the root-only directory. Personal inventories remain private.
+
+```text
+/var/lib/linux-tcc/      root:root 0755
+├── private/             root:root 0700
+│   ├── private.pem      root:root 0600
+│   └── lock             root:root 0600
+├── public.pem           root:root 0644
+└── inventory.json       root:root 0644
+```
+
+Readers need access to the target executable and any archive evidence used by the check. Regular users cannot use root's private download cache. For strict verification provide a readable `--archives DIR` or use `--download` for a temporary download. The `--local` example skips fresh archive verification.
 
 ## Choose the evidence
 
