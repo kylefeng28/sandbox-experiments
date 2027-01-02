@@ -115,6 +115,8 @@ def details(reason, digest, data, scope, session=None):
     if session:
         detail += (f"  Session allows {session.executable!a} {session.subcommand} via {session.runtime} "
                    "in all projects until this parent exits.\n")
+        if session.subcommand == "gitgutter-diff":
+            detail += "  Compares the raw index blob without running text converters.\n"
     if PARENT.start:
         detail += "  Includes identical requests already waiting from this parent.\n"
     preview = "Command" if reason.endswith("inline code") else "First 400 bytes"
@@ -421,7 +423,7 @@ def explain_result(allowed):
     return 1
 
 
-def remember(original, digest):
+def remember(original, digest, *, quiet=False):
     database, record = approval_record(original, digest)
     fd = os.open(POLICY / database, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "a+b") as store:
@@ -438,7 +440,8 @@ def remember(original, digest):
             store.write(separator + line + b"\n")
             store.flush()
             os.fsync(fd)
-    log(f"saved approval in {database}", "saved")
+    if not quiet:
+        log(f"saved approval in {database}", "saved")
 
 
 def approve(data, reason, original=None, snapshot=None, *, persist=True, pipeline=False, command=None):
@@ -487,7 +490,8 @@ def approve(data, reason, original=None, snapshot=None, *, persist=True, pipelin
                 result = ask(mode, data, reason, digest, original, persist, pipeline, session)
                 if result == "session":
                     wxcontext.save_session(gate, PARENT)
-                    log(f"approved git {command.subcommand} for parent PID {PARENT.pid}", "saved")
+                    if sys.stderr.isatty():
+                        log(f"approved git {command.subcommand} for parent PID {PARENT.pid}", "saved")
                     decision.result = "session"
                 else:
                     decision.result = "allow"
@@ -497,11 +501,14 @@ def approve(data, reason, original=None, snapshot=None, *, persist=True, pipelin
 
 
 def ask(mode, data, reason, digest, original, persist, pipeline, session):
+    # Neovim system() merges stderr into Git's machine-readable output.
+    # Async GitGutter jobs also interpret any stderr as an error.
+    quiet = session is not None and not sys.stderr.isatty()
     if pipeline:
         # The foreground prompt already includes the full pipeline warning.
         if mode != "tty" or not sys.stderr.isatty():
             log(f"Untrusted download. {reason}\n  SHA-256: {digest}")
-    else:
+    elif not quiet:
         log(f"untrusted {reason} (SHA-256 {digest})")
     scope = "this path and SHA-256" if original else "these bytes across inline code and streams"
     if not persist:
@@ -519,7 +526,7 @@ def ask(mode, data, reason, digest, original, persist, pipeline, session):
         return "session"
     if persist and answer in (b"a", b"always"):
         try:
-            remember(original, digest)
+            remember(original, digest, quiet=quiet)
             audit("allow", basis="saved", sha256=digest)
         except OSError as error:
             raise Denied(f"cannot save approval ({error.strerror}), use y for one run") from error
@@ -854,17 +861,17 @@ def git_rule(parent, command, report=None):
 def runtime(name, real, args):
     kind, index = target(name, args)
     piped = stat.S_ISFIFO(os.fstat(0).st_mode)
-    if piped and kind != "stdin":
+    command = wxgit.parse(name, args) if kind == "inline" else None
+    if piped and kind != "stdin" and not command:
         log(f"pipe into {name} stdin")
     if kind == "inline":
-        command = wxgit.parse(name, args)
         rule = git_rule(PARENT.path, command)
         if rule:
             audit("allow", basis="rule", rule=rule)
-            command.execute()
+            return command.execute()
         result = approve(os.fsencode(args[index]), f"{name} inline code", command=command)
         if result == "session":
-            command.execute()
+            return command.execute()
     elif kind == "stdin" and not os.isatty(0):
         data, approved = read_code(name)
         if approved:

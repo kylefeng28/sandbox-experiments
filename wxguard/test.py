@@ -27,6 +27,15 @@ import wxgit
 SCRIPT = b'printf "reviewed:%s" "$1"\n'
 
 
+def gutter_command(repo, name, num):
+    launch = f"git -C {repo} --no-pager"
+    old = repo / f"0.1.{num}.py"
+    new = repo / f"1.1.{num}.py"
+    return (f"({launch} show --textconv :{name} > {old} || exit 0) && "
+            f'({launch} -c "diff.autorefreshindex=0" -c "diff.noprefix=false" '
+            f'-c "core.safecrlf=false" diff --no-ext-diff --no-color -U0  -- {old} {new} || exit 0)')
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/retry" and not self.server.retried:
@@ -636,6 +645,62 @@ print([p.wait() for p in children])
             self.assertEqual(len(matches), 2, events)
             self.assertEqual(matches[0]["parent"]["path"], nvim)
             self.assertEqual(matches[0]["parent"], matches[1]["parent"])
+
+    @unittest.skipUnless(shutil.which("git"), "needs Git")
+    def test_gitgutter_session(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder, patch.dict(os.environ, TMPDIR=folder):
+            repo = Path(folder)
+            subprocess.run(["git", "init", "-q", folder], check=True)
+            for name in ("guard.py", "test.py"):
+                (repo / name).write_text("before\n")
+            subprocess.run(["git", "-C", folder, "add", "guard.py", "test.py"], check=True)
+            commands = []
+            for num, name in enumerate(("guard.py", "test.py")):
+                ls = f"git -C {folder} ls-files -v --error-unmatch --full-name -z -- {name}"
+                commands.append(shlex.join(["sh", "-c", ls]) + f" >{folder}/listing{num} 2>&1")
+                buf = repo / f"1.1.{num}.py"
+                buf.write_text("after\n")
+                cmd = gutter_command(repo, name, num)
+                commands.append(shlex.join(["sh", "-c", cmd]) + f" >{folder}/diff{num} 2>&1")
+            output = self.terminal(" && ".join(commands), [b"s", b"s"])
+            self.assertEqual(output.count(b"Approval required"), 2)
+            self.assertIn(b"gitgutter-diff", output)
+            for num, name in enumerate(("guard.py", "test.py")):
+                self.assertEqual((repo / f"listing{num}").read_bytes(), f"H {name}\0".encode())
+                diff = (repo / f"diff{num}").read_bytes()
+                self.assertIn(b"-before\n+after", diff)
+                self.assertNotIn(b"wxguard", diff)
+                self.assertFalse((repo / f"0.1.{num}.py").exists())
+            self.assertEqual(self.inline.read_text(), "")
+
+    @unittest.skipUnless(shutil.which("git"), "needs Git")
+    def test_gitgutter_rule(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            repo = Path(folder)
+            subprocess.run(["git", "init", "-q", folder], check=True)
+            (repo / "guard.py").write_text("index\n")
+            subprocess.run(["git", "-C", folder, "add", "guard.py"], check=True)
+            buf = repo / "1.1.1.py"
+            buf.write_text("buffer\n")
+            target = repo / "0.1.1.py"
+            target.write_text("keep")
+            cmd = gutter_command(repo, "guard.py", 1)
+            rule = dict(name="gutter", parent=wxcontext.process(os.getpid()).path,
+                        runtime="sh", executable=os.path.realpath(shutil.which("git")))
+            self.rules.write_text(json.dumps([rule]))
+            self.assertIn(b"+buffer", self.call("sh", "-c", cmd).stdout)
+            self.assertEqual(target.read_text(), "keep")
+            for other in (cmd + "; echo extra", cmd.replace("exit 0", "exit 1"),
+                          cmd.replace("safecrlf=false", "safecrlf=true"),
+                          cmd.replace("&&", "||"), cmd.replace(":guard.py", "HEAD:guard.py"),
+                          cmd.replace("0.1.1.py", "other.py", 1),
+                          cmd.replace("1.1.1.py", "1.1.2.py")):
+                self.assertIsNone(wxgit.parse("sh", ["-c", other]), other)
+            buf.rename(repo / "real")
+            buf.symlink_to(repo / "real")
+            self.call("sh", "-c", cmd, code=126)
+            self.rules.write_text(json.dumps([dict(rule, subcommands=["diff"])]))
+            self.assertIn(b"approval disabled", self.call("sh", "-c", cmd, code=126).stderr)
 
     def test_git_grammar(self):
         for suffix in ("push", "status; id", "diff --ext-diff", "diff --output=out",

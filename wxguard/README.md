@@ -171,7 +171,7 @@ to allow a narrow set of commands across projects.
     "parent": "/usr/bin/nvim",
     "runtime": "sh",
     "executable": "/usr/bin/git",
-    "subcommands": ["rev-parse", "ls-files", "diff", "status"]
+    "subcommands": ["ls-files", "diff", "gitgutter-diff"]
   }
 ]
 ```
@@ -183,7 +183,7 @@ interpreter that hosts multiple programs is a broad trust choice.
 
 ```bash
 wxguard doctor
-wxguard explain --parent /usr/bin/nvim sh -c 'git -C /tmp/project status --porcelain'
+wxguard explain --parent /usr/bin/nvim sh -c 'git -C /tmp/project ls-files -v --error-unmatch --full-name -z -- guard.py'
 wxguard explain --parent /usr/bin/nvim sh -c 'git -C /tmp/project push'
 ```
 
@@ -200,13 +200,13 @@ or root without group or other write permission. Invalid rules disable the
 whole rule file and are reported by `doctor`. Remove a rule to revoke it.
 Saved rules apply with `WXGUARD_DENY=1`, just like existing hash approvals.
 
-Only a single `-c` argument of the form
-`git -C /absolute/directory [--no-pager] subcommand [options] [-- paths]`
-qualifies. Quoted spaces and absolute Git paths work. The supported operations
+The usual form is a single `-c` argument containing
+`git -C /absolute/directory [--no-pager] subcommand [options] [-- paths]`.
+Quoted spaces and absolute Git paths work. The supported operations
 and flags are enumerated in [wxgit.py](wxgit.py), including `diff -U0 -- file`,
 `status --porcelain`, `ls-files -z` and `rev-parse --show-toplevel`.
-Shell operators, expansions, unknown options, extra shell arguments and
-unrecognized commands fall back to ordinary content checks.
+Except for the specific GitGutter form below, shell operators, expansions,
+unknown options and extra shell arguments fall back to ordinary content checks.
 
 Matching commands run Git directly with the parsed arguments. wxguard
 disables the pager, optional locks, hooks and filesystem monitor and requests
@@ -214,6 +214,27 @@ no external diff or text conversion for diff. **Trust the repositories and
 Git environment involved.** Git configuration and filters can still run code.
 These rules cover all project directories and plugins of the specified parent.
 Use an exact hash instead when that scope is too broad.
+
+### Vim GitGutter in Neovim
+
+GitGutter uses several operations for one refresh. The example above covers
+the tracked-file lookup (`ls-files`), rename lookup (`diff`) and index-to-buffer
+comparison (`gitgutter-diff`). An omitted `subcommands` field covers all three.
+A session approval for one operation leaves the others independent.
+
+wxguard recognizes the plugin's default two-part `show --textconv` and
+`diff` command with changing temporary filenames. For a rule or session
+match it reads the raw index blob and supplies it to `git diff --no-index`
+on stdin. It never runs the compound shell string or writes to its redirection
+target. The buffer must be an owned regular file in a private directory
+under `$TMPDIR` or `/tmp`. Files with custom text converters can display
+different changes. Custom diff arguments, other Git bases and standalone
+`git show` still require normal approval.
+
+Neovim can merge stderr with Git's output. For recognized requests, use
+`WXGUARD_AUDIT=1` to see approval decisions without adding messages to
+captured Git output. Fixed helper commands such as `exit 0` and the plugin's
+Git version probe can still prompt separately. Review them individually.
 
 ### Allow one Git operation for an editor session
 

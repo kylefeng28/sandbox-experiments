@@ -4,7 +4,7 @@
     "parent": "/usr/bin/nvim",
     "runtime": "sh",
     "executable": "/usr/bin/git",
-    "subcommands": ["rev-parse", "ls-files", "diff", "status"]
+    "subcommands": ["rev-parse", "ls-files", "diff", "gitgutter-diff", "status"]
   },
   {
     "name": "MacVim project status",
