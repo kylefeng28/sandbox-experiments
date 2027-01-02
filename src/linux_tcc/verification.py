@@ -26,6 +26,7 @@ def diagnostics(manager, name, version, path, proofs, options):
         elif manager == "pacman":
             archive = "/var/cache/pacman/pkg/" + archive
         if manager == "pacman":
+            print("Detached PGP (base64)", proof.get("detached", "unavailable"))
             commands.append(["pacman-key", "--verify", archive + ".sig", archive])
         elif manager == "rpm":
             commands.append(["rpmkeys", "--checksig", "--verbose", archive])

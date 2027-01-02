@@ -1,4 +1,5 @@
 """Authenticate exact package archives before inspecting their executable payloads."""
+import base64
 from dataclasses import dataclass
 from glob import escape
 import hashlib
@@ -57,7 +58,14 @@ def payload(command):
 
 def arch_identity(name, version):
     desc = Path("/var/lib/pacman/local") / f"{name}-{version}" / "desc"
-    return desc.read_text().split("%ARCH%\n", 1)[1].splitlines()[0]
+    arch = desc.read_text().partition("%ARCH%\n")[2].partition("\n")[0]
+    if not re.fullmatch(r"[a-zA-Z0-9_+-]+", arch):
+        raise ValueError("invalid Arch package architecture")
+    return arch
+
+
+APT_LISTS = Path("/var/lib/apt/lists")
+KEYRINGS = Path("/usr/share/keyrings")
 
 
 def debian_hash(name, version, arch):
@@ -66,19 +74,21 @@ def debian_hash(name, version, arch):
     from email.utils import parsedate_to_datetime
     import time
 
-    lists = Path("/var/lib/apt/lists")
+    invalid = False
     for distro in ("debian", "ubuntu"):
-        key = Path(f"/usr/share/keyrings/{distro}-archive-keyring.gpg")
+        key = KEYRINGS / f"{distro}-archive-keyring.gpg"
         if not key.exists():
             continue
-        for release in sorted(lists.glob("*_InRelease")):
+        for release in sorted(APT_LISTS.glob("*_InRelease")):
             # Only use signed plaintext emitted by gpgv, never parse the wrapper.
             result = subprocess.run(["gpgv", "--keyring", key, "--output", "-", release],
                                     capture_output=True)
             if result.returncode:
+                invalid = True
                 continue
             metadata = BytesHeaderParser().parsebytes(result.stdout)
             if metadata.get("Valid-Until") and parsedate_to_datetime(metadata["Valid-Until"]).timestamp() < time.time():
+                invalid = True
                 continue
             for row in metadata.get("SHA256", "").splitlines():
                 if not row.strip():
@@ -90,7 +100,7 @@ def debian_hash(name, version, arch):
                     continue
                 prefix = release.name.removesuffix("InRelease") + member.replace("/", "_")
                 for suffix in ("", ".lz4", ".xz", ".gz", ".zst"):
-                    index = lists / (prefix + suffix)
+                    index = APT_LISTS / (prefix + suffix)
                     if not index.is_file():
                         continue
                     data = run("/usr/lib/apt/apt-helper", "cat-file", index)
@@ -103,7 +113,9 @@ def debian_hash(name, version, arch):
                         if info["Version"] == version and info["Architecture"] == arch:
                             if not re.fullmatch("[0-9a-f]{64}", info.get("SHA256", "")):
                                 raise ValueError("missing authenticated .deb SHA-256")
-                            return info["SHA256"], release.name, digest
+                            return info["SHA256"], release.name, digest, str(key)
+    if invalid:
+        raise ValueError("APT metadata expired or failed authentication and no valid match exists")
     raise Unavailable("no matching authenticated APT index")
 
 
@@ -125,7 +137,8 @@ def locate(manager, name, version, options, tmp):
     if options.archives:
         roots.insert(0, options.archives)
     for root in roots:
-        for file in sorted(root.rglob(pattern)):
+        matches = root.rglob(pattern) if manager == "rpm" else root.glob(pattern)
+        for file in sorted(matches):
             if file.is_file() and not file.name.endswith((".sig", ".part")):
                 if manager == "pacman" and not Path(str(file) + ".sig").is_file():
                     continue
@@ -154,18 +167,22 @@ def locate(manager, name, version, options, tmp):
 
 def authenticate(manager, archive, package, version, arch):
     if manager == "pacman":
-        run("pacman-key", "--verify", str(archive) + ".sig", archive, stderr=subprocess.PIPE)
+        try:
+            run("pacman-key", "--verify", str(archive) + ".sig", archive, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            raise ValueError(f"detached signature verification failed for {archive.name}") from error
         fields = run("bsdtar", "-xOf", archive, ".PKGINFO").decode().splitlines()
         for key, value in [("pkgname", package), ("pkgver", version), ("arch", arch)]:
             if [x for x in fields if x.startswith(key + " = ")] != [f"{key} = {value}"]:
                 raise ValueError("Arch package identity mismatch")
-        return {"validation": "pacman-key trusted detached PGP signature"}
+        return dict(validation="pacman-key trusted detached PGP signature",
+                    detached=base64.b64encode(Path(str(archive) + ".sig").read_bytes()).decode())
     if manager == "dpkg":
-        expected, release, index = debian_hash(package, version, arch)
+        expected, release, index, keyring = debian_hash(package, version, arch)
         with archive.open("rb") as stream:
             if sha256(stream) != expected:
                 raise ValueError("authenticated .deb digest mismatch")
-        return dict(validation="gpgv InRelease → Packages → .deb", release=release, index_sha256=index)
+        return dict(validation="gpgv InRelease → Packages → .deb", release=release, keyring=keyring, index_sha256=index)
     report = subprocess.run(["rpmkeys", "--checksig", "--verbose", archive], check=True,
                             stdout=subprocess.PIPE, env=dict(os.environ, LC_ALL="C")).stdout.decode()
     # Digest-only RPMs can also exit zero.
