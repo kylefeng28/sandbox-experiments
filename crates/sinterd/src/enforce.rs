@@ -26,6 +26,15 @@ pub enum Client {
     Standalone(u32),
 }
 
+impl Client {
+    fn mode(self) -> Mode {
+        match self {
+            Self::Standalone(_) => Mode::Standalone,
+            Self::Lockdown { .. } => Mode::Lockdown,
+        }
+    }
+}
+
 fn service_policy() -> Option<Policy> {
     match Config::load() {
         Ok(config) if config.client.mode == Mode::Standalone => return Some(config.policy),
@@ -255,7 +264,11 @@ pub fn run(path: &Path, rules: Rules, client: Client, policy: Policy) -> io::Res
                     eprintln!("sinterd: response failed: {e}");
                     std::process::exit(1);
                 }
-                let _ = writeln!(io::stdout(), "{}", execution.decision(allow, reason));
+                let _ = writeln!(
+                    io::stdout(),
+                    "{}",
+                    execution.record(state.client.mode(), Some(&state.rules), allow, reason)
+                );
             }
         });
     }

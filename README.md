@@ -59,9 +59,22 @@ sudo ./target/release/sinterd monitor /usr/bin
 In a second terminal, run `/usr/bin/true`. Look for an `open_exec` line in the first terminal and compare its digest with the inspection result. Press **Ctrl+C** to stop.
 
 - The path selects the **entire containing mount**. If /usr/bin is on the root mount, this also watches other directories on that mount. Nested mounts need separate monitor processes.
-- Monitor (`open_exec`) and enforcement (`decision`) logs share `pid`, `path_hint` and, on successful measurement, `sha256`. The path may be null, stale or lossy. Protect logs because paths can be sensitive. Notifications can merge, and an execution open does not prove the launch succeeded.
-- A `measurement_error` replaces the digest when hashing fails. A `queue_overflow` event means observations were lost. Synchronous hashing and slow output can cause a backlog.
+- A `queue_overflow` event means observations were lost. Synchronous hashing and slow output can cause a backlog.
 - If startup reports “Operation not permitted”, check that the environment grants `CAP_SYS_ADMIN`. A restricted container may withhold it even when running as root.
+
+## Execution logs
+
+All three modes emit JSON Lines. See the [log schema](docs/LOG_SCHEMA.md) for examples, reason codes and migration from the old `allow` boolean.
+
+| Field | Meaning |
+| --- | --- |
+| `event` | `open_exec` for an execution open |
+| `mode` | `monitor`, `standalone` or `lockdown` |
+| `system_policy` | System-wide digest status of `approved`, `blocked`, `unknown` or `unavailable` |
+| `decision` | `allow` or `deny`. Monitor always allows, even for blocked digests. |
+| `reason` | Why Sinter allowed or denied the open, such as `monitor`, `local_exception` or `blocked` |
+
+Each open includes `pid`, `path_hint` and `sha256`. Failed measurements set the digest to null and add `measurement_error`. Paths may be null, stale or lossy. Protect logs because paths can be sensitive. Notifications can merge, and an execution open does not prove the launch succeeded.
 
 ## Install system-wide
 

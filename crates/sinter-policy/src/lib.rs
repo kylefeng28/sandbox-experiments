@@ -3,7 +3,7 @@
 //! neither grants trust from observation nor persists interactive decisions.
 #![forbid(unsafe_code)]
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     /// Report what lockdown would do, without prompting or denying execution.

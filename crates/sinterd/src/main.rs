@@ -38,51 +38,42 @@ impl Execution {
         }
     }
 
-    fn record(&self, event: &str) -> Value {
+    fn record(&self, mode: Mode, rules: Option<&rules::Rules>, allow: bool, reason: &str) -> Value {
+        let digest = self.digest.as_ref().ok();
+        let system_policy = match (rules, digest) {
+            (Some(r), Some(d)) if r.deny.contains(d) => "blocked",
+            (Some(r), Some(d)) if r.system_approved(d) => "approved",
+            (Some(_), Some(_)) => "unknown",
+            _ => "unavailable",
+        };
         let mut record = json!({
-            "event": event,
+            "event": "open_exec",
+            "mode": mode,
+            "system_policy": system_policy,
+            "decision": if allow { "allow" } else { "deny" },
+            "reason": reason,
             "pid": self.pid,
             "path_hint": self.path_hint.as_ref().map(|p| p.to_string_lossy()),
+            "sha256": digest.map(hex::encode),
         });
-        match &self.digest {
-            Ok(hash) => record["sha256"] = json!(hex::encode(hash)),
-            Err(err) => record["measurement_error"] = json!(err.to_string()),
+        if let Err(err) = &self.digest {
+            record["measurement_error"] = json!(err.to_string());
         }
-        record
-    }
-
-    fn decision(&self, allow: bool, reason: &str) -> Value {
-        let mut record = self.record("decision");
-        if self.digest.is_err() {
-            record["sha256"] = Value::Null;
-        }
-        record["allow"] = json!(allow);
-        record["reason"] = json!(reason);
         record
     }
 }
 
-fn audit(event: Event) -> Value {
+fn audit(event: Event, rules: Option<&rules::Rules>) -> Value {
     match event {
         Event::Overflow => json!({"event": "queue_overflow", "coverage": "incomplete"}),
-        Event::Open { pid, file } => Execution::capture(pid, &file).record("open_exec"),
+        Event::Open { pid, file } => {
+            Execution::capture(pid, &file).record(Mode::Monitor, rules, true, "monitor")
+        }
     }
 }
 
 fn log_observation(event: Event, rules: Option<&rules::Rules>) -> io::Result<()> {
-    let mut record = audit(event);
-    if let Some(digest) = record["sha256"]
-        .as_str()
-        .and_then(|v| hex::decode(v).ok())
-        .and_then(|v| rules::Hash::try_from(v).ok())
-    {
-        record["system_policy"] = json!(match rules {
-            Some(r) if r.deny.contains(&digest) => "blocked",
-            Some(r) if r.system_approved(&digest) => "approved",
-            Some(_) => "unknown",
-            None => "unavailable",
-        });
-    }
+    let record = audit(event, rules);
     let mut out = io::stdout().lock();
     writeln!(out, "{record}")?;
     out.flush()
@@ -171,15 +162,26 @@ mod tests {
 
     #[test]
     fn reports_overflow_and_failed_measurements() {
-        assert_eq!(audit(Event::Overflow)["coverage"], "incomplete");
-        let record = audit(Event::Open {
-            pid: 15,
-            file: File::open(".").unwrap(),
-        });
+        assert_eq!(audit(Event::Overflow, None)["coverage"], "incomplete");
+        let record = audit(
+            Event::Open {
+                pid: 15,
+                file: File::open(".").unwrap(),
+            },
+            None,
+        );
         assert!(record["measurement_error"].is_string());
-        assert!(record.get("sha256").is_none());
-        let failed =
-            Execution::capture(15, &File::open(".").unwrap()).decision(false, "measurement_failed");
+        assert_eq!(record.get("sha256"), Some(&Value::Null));
+        assert_eq!(record["system_policy"], "unavailable");
+        assert_eq!(record["decision"], "allow");
+        let failed = Execution::capture(15, &File::open(".").unwrap()).record(
+            Mode::Lockdown,
+            Some(&rules::Rules::default()),
+            false,
+            "measurement_failed",
+        );
+        assert_eq!(failed["decision"], "deny");
+        assert_eq!(failed["system_policy"], "unavailable");
         assert_eq!(failed.get("sha256"), Some(&Value::Null));
         assert_eq!(failed["measurement_error"], record["measurement_error"]);
         assert_eq!(failed["path_hint"], record["path_hint"]);
@@ -189,18 +191,34 @@ mod tests {
     fn decisions_keep_the_observed_path_and_digest_after_close() {
         let file = File::open(std::env::current_exe().unwrap()).unwrap();
         let execution = Execution::capture(42, &file);
-        let observed = audit(Event::Open { pid: 42, file });
+        let mut rules = rules::Rules::default();
+        let digest = *execution.digest.as_ref().unwrap();
+        rules.allow.insert(digest);
+        rules.deny.insert(digest);
+        let observed = audit(Event::Open { pid: 42, file }, Some(&rules));
+        assert_eq!(observed["mode"], "monitor");
+        assert_eq!(observed["system_policy"], "blocked");
+        assert_eq!(observed["decision"], "allow");
+        assert_eq!(observed["reason"], "monitor");
         assert_eq!(
             observed["path_hint"],
             std::env::current_exe().unwrap().to_string_lossy().as_ref()
         );
-        for (allow, reason) in [(true, "local_exception"), (false, "blocked")] {
-            let decision = execution.decision(allow, reason);
+        let denied = execution.record(Mode::Lockdown, Some(&rules), false, "blocked");
+        assert_eq!(denied["mode"], "lockdown");
+        assert_eq!(denied["system_policy"], "blocked");
+        assert_eq!(denied["decision"], "deny");
+        rules.deny.clear();
+        let allowed = execution.record(Mode::Standalone, Some(&rules), true, "local_exception");
+        assert_eq!(allowed["mode"], "standalone");
+        assert_eq!(allowed["system_policy"], "approved");
+        assert_eq!(allowed["decision"], "allow");
+        for (decision, reason) in [(allowed, "local_exception"), (denied, "blocked")] {
             for key in ["pid", "path_hint", "sha256"] {
                 assert_eq!(decision[key], observed[key]);
             }
-            assert_eq!(decision["event"], "decision");
-            assert_eq!(decision["allow"], allow);
+            assert_eq!(decision["event"], "open_exec");
+            assert!(decision.get("allow").is_none());
             assert_eq!(decision["reason"], reason);
         }
     }
@@ -212,9 +230,15 @@ mod tests {
             path_hint: None,
             digest: Ok([0; 32]),
         };
-        let record = execution.decision(true, "approved");
+        let record = execution.record(
+            Mode::Standalone,
+            Some(&rules::Rules::default()),
+            true,
+            "once",
+        );
         assert_eq!(record.get("path_hint"), Some(&Value::Null));
-        assert_eq!(record["allow"], true);
+        assert_eq!(record["decision"], "allow");
+        assert_eq!(record["system_policy"], "unknown");
         assert!(record["sha256"].is_string());
     }
 
@@ -222,7 +246,8 @@ mod tests {
     fn records_the_open_file_digest() {
         let file = File::open(std::env::current_exe().unwrap()).unwrap();
         let expected = hex::encode(measure(&file).unwrap());
-        let record = audit(Event::Open { pid: 42, file });
+        let record = audit(Event::Open { pid: 42, file }, None);
+        assert_eq!(record["system_policy"], "unavailable");
         assert_eq!(record["pid"], 42);
         assert_eq!(record["sha256"], expected);
     }

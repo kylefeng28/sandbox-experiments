@@ -4,7 +4,7 @@
 
 ## First deny and allow
 
-Standalone and lockdown log `decision` records with `pid`, `path_hint`, `sha256`, `allow` and `reason`. The path comes from the open descriptor and is only a display hint. If lookup fails, the path is null. If measurement fails, the digest is null and `measurement_error` explains the denial.
+Standalone and lockdown emit [`open_exec` records](LOG_SCHEMA.md) with `decision` set to `allow` or `deny`. Check `reason` for the explanation. The path comes from the open descriptor and is only a display hint. If lookup fails, the path is null. If measurement fails, the digest is null and `measurement_error` explains the denial.
 
 Start with a fresh test VM, a trusted checkout, no existing policy and no other enforcer. Build the release binary as described in the [README](../README.md). Use a dedicated tmpfs for the test. Stop on any command failure, especially a failed mount. Verify that findmnt shows /mnt/sinter-test as its own mount.
 
