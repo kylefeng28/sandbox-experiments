@@ -22,6 +22,7 @@ from unittest.mock import Mock, patch
 import guard
 import install_rules
 import wxcontext
+import wxgit
 
 SCRIPT = b'printf "reviewed:%s" "$1"\n'
 
@@ -67,6 +68,8 @@ class GuardTests(unittest.TestCase):
         cls.temp.cleanup()
 
     def setUp(self):
+        self.rules = self.root / "policy/rules.json"
+        self.rules.write_text("[]")
         self.hashes = self.root / "policy/allowed_files.txt"
         self.hashes.write_text("")
         self.inline = self.root / "policy/allowed_inline.txt"
@@ -512,6 +515,47 @@ print(subprocess.call(cmd))
         library.return_value.proc_pidinfo.side_effect = None
         library.return_value.proc_pidinfo.return_value = 0
         self.assertIsNone(wxcontext.darwin_process(22))
+
+    @unittest.skipUnless(shutil.which("git"), "needs Git")
+    def test_git_rules(self):
+        rules = wxgit.read_rules(Path("examples/rules.json"))
+        rule = rules[0]
+        rule["parent"] = wxcontext.process(os.getpid()).path
+        rule["executable"] = os.path.realpath(shutil.which("git"))
+        self.rules.write_text(json.dumps([rule]))
+        repo = self.base / "test repo"
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        code = f"git -C '{repo}' rev-parse --show-toplevel"
+        self.assertEqual(self.call("sh", "-c", code).stdout.strip(), os.fsencode(repo.resolve()))
+        self.call("sh", "-c", f"git -C '{repo}' diff -U0 -- 'file path'")
+        self.call("bash", "-c", code, code=126)
+        self.call("sh", "-c", code + "; echo more", code=126)
+        self.call("sh", "-c", code, "extra", code=126)
+        self.call("sh", data=code.encode(), code=126)
+        result = self.call("wxguard", "explain", "sh", "-c", code)
+        self.assertIn(b"Neovim gutter", result.stdout)
+        rule["parent"] = "/usr/bin/nvim"
+        self.rules.write_text(json.dumps([rule]))
+        self.call("sh", "-c", code, code=126)
+        self.call("wxguard", "explain", "--parent", rule["parent"], "sh", "-c", code)
+        rule["parent"] = wxcontext.process(os.getpid()).path
+        rule["executable"] = "/other/git"
+        self.rules.write_text(json.dumps([rule]))
+        self.call("sh", "-c", code, code=126)
+        rule["executable"] = os.path.realpath(shutil.which("git"))
+        rule["subcommands"] = ["status"]
+        self.rules.write_text(json.dumps([rule]))
+        self.call("sh", "-c", code, code=126)
+        self.assertEqual(self.inline.read_text(), "")
+
+    def test_git_grammar(self):
+        for suffix in ("push", "status; id", "diff --ext-diff", "diff --output=out",
+                       "diff -- $(id)", "ls-files >out", "status | cat", "rev-parse --eval",
+                       "status && true", "status\ntrue", "status `id`", "status -- *",
+                       "status -- :/outside", "status -- 'oops", "-c alias.st=status st"):
+            self.assertIsNone(wxgit.parse("sh", ["-c", "git -C /tmp " + suffix]), suffix)
+        self.rules.write_text('[{"parent":"*"}]')
+        self.assertIn(b"invalid Git rule", self.call("wxguard", "doctor", code=1).stdout)
 
     def test_explain(self):
         command = "touch should-not-exist"

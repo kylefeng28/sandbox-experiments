@@ -1,0 +1,16 @@
+[
+  {
+    "name": "Neovim gutter",
+    "parent": "/usr/bin/nvim",
+    "runtime": "sh",
+    "executable": "/usr/bin/git",
+    "subcommands": ["rev-parse", "ls-files", "diff", "status"]
+  },
+  {
+    "name": "MacVim project status",
+    "parent": "/Applications/MacVim.app/Contents/MacOS/Vim",
+    "runtime": "sh",
+    "executable": "/usr/bin/git",
+    "subcommands": ["status", "rev-parse"]
+  }
+]

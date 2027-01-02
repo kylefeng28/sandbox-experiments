@@ -157,6 +157,57 @@ The wrappers use a locked file in a private directory under `$TMPDIR` (default
 `/tmp`). They unlink it before publishing the result to waiting wrappers.
 If the state directory or parent identity is unavailable, prompts stay separate.
 
+### Structured Git approvals
+
+New installations start with an empty array in `$wx/policy/rules.json`.
+For example, after confirming the actual paths in your log, use this rule
+to allow a narrow set of commands across projects.
+
+```json
+[
+  {
+    "name": "Neovim gutter",
+    "parent": "/usr/bin/nvim",
+    "runtime": "sh",
+    "executable": "/usr/bin/git",
+    "subcommands": ["rev-parse", "ls-files", "diff", "status"]
+  }
+]
+```
+
+See [examples/rules.json](examples/rules.json) for Linux and macOS examples.
+Adjust paths for your installation, including Homebrew versioned paths.
+Use the actual parent binary path and resolved Git executable. A script or
+interpreter that hosts multiple programs is a broad trust choice.
+
+```bash
+wxguard doctor
+wxguard explain --parent /usr/bin/nvim sh -c 'git -C /tmp/project status --porcelain'
+wxguard explain --parent /usr/bin/nvim sh -c 'git -C /tmp/project push'
+```
+
+`--parent` simulates a path only for inspection. Rules match the immediate
+parent path, runtime (`sh`, `bash` or `zsh`), resolved Git path and subcommand
+exactly. The rule file must be a single-link regular file owned by your user
+or root without group or other write permission. Invalid rules disable the
+whole rule file and are reported by `doctor`. Remove a rule to revoke it.
+Saved rules apply with `WXGUARD_DENY=1`, just like existing hash approvals.
+
+Only a single `-c` argument of the form
+`git -C /absolute/directory [--no-pager] subcommand [options] [-- paths]`
+qualifies. Quoted spaces and absolute Git paths work. The supported operations
+and flags are enumerated in [wxgit.py](wxgit.py), including `diff -U0 -- file`,
+`status --porcelain`, `ls-files -z` and `rev-parse --show-toplevel`.
+Shell operators, expansions, unknown options, extra shell arguments and
+unrecognized commands fall back to ordinary content checks.
+
+Matching commands run Git directly with the parsed arguments. wxguard
+disables the pager, optional locks, hooks and filesystem monitor and requests
+no external diff or text conversion for diff. **Trust the repositories and
+Git environment involved.** Git configuration and filters can still run code.
+These rules cover all project directories and plugins of the specified parent.
+Use an exact hash instead when that scope is too broad.
+
 ## Disable checks for one trusted command
 
 ```bash

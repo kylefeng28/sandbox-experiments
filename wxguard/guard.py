@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent
 # The installed launcher uses -IS, which excludes the script directory.
 sys.path.append(str(ROOT))
 import wxcontext
+import wxgit
 
 PARENT = wxcontext.parent()
 POLICY = ROOT / "policy"
@@ -793,12 +794,39 @@ def target(name, args):
     return "file", i
 
 
+def git_rule(parent, command, report=None):
+    if command is None:
+        if report:
+            report("Git rules: outside supported command grammar")
+        return None
+    if report:
+        report(f"Git executable: {command.executable!a}, subcommand: {command.subcommand}")
+    if not parent:
+        if report:
+            report("Git rules: parent unavailable")
+        return None
+    try:
+        rules = wxgit.read_rules(POLICY / "rules.json")
+    except (ValueError, OSError) as error:
+        (report or log)(f"Git rules disabled: {str(error)!a}")
+        return None
+    rule = wxgit.match(rules, parent, command)
+    if report:
+        report(f"Git rule: {rule!a}" if rule else "Git rules: no match")
+    return rule
+
+
 def runtime(name, real, args):
     kind, index = target(name, args)
     piped = stat.S_ISFIFO(os.fstat(0).st_mode)
     if piped and kind != "stdin":
         log(f"pipe into {name} stdin")
     if kind == "inline":
+        command = wxgit.parse(name, args)
+        rule = git_rule(PARENT.path, command)
+        if rule:
+            audit("allow", basis="rule", rule=rule)
+            command.execute()
         approve(os.fsencode(args[index]), f"{name} inline code")
     elif kind == "stdin" and not os.isatty(0):
         data, approved = read_code(name)
@@ -827,9 +855,14 @@ def runtime(name, real, args):
     os.execv(real, [str(real), *args])
 
 
-def explain(name, args):
+def explain(name, args, parent):
     print("Tool:", name)
-    print(wxcontext.describe(PARENT))
+    if parent is not None:
+        if not os.path.isabs(parent):
+            raise Denied("--parent requires an absolute executable path")
+        print("Simulated parent:", ascii(parent))
+    else:
+        print(wxcontext.describe(PARENT))
     if name in TOOLS and os.getenv("WXGUARD_OFF") == "1" and not approval_disabled():
         print("Wrappers disabled for this command tree")
         return explain_result(True)
@@ -860,16 +893,19 @@ def explain(name, args):
             print("Empty stdin")
             return explain_result(True)
     allowed, _ = trusted(data, None, None, print)
+    if kind == "inline":
+        rule = git_rule(parent or PARENT.path, wxgit.parse(name, args), print)
+        allowed = allowed or bool(rule)
     return explain_result(allowed)
 
 
-def execute(name, args, inspect=False):
+def execute(name, args, inspect=False, parent=None):
     if name == "source" and (len(args) != 1 or args[0].startswith(("-", "+"))):
         raise Denied("expected a source path")
     if name != "source" and not (ROOT / "real" / name).is_symlink():
         raise Denied("unknown runtime")
     if inspect:
-        return explain(name, args)
+        return explain(name, args, parent)
     if os.getenv("WXGUARD_AUDIT") == "1":
         audit("invoke", tool=name, argv=[redact(arg) for arg in args])
     real = ROOT / "real" / name
@@ -956,6 +992,11 @@ def doctor():
             print(f"{name}: " + ("on PATH" if active else "installed, not first on PATH"))
 
     print("Policy:", ascii(str(POLICY)))
+    try:
+        print("rules.json:", len(wxgit.read_rules(POLICY / "rules.json")), "Git rules")
+    except (OSError, ValueError) as error:
+        print(f"rules.json: {str(error)!a}")
+        broken = True
     checks = {
         FILES: valid_file_record,
         INLINE: re.compile(r"[0-9a-f]{64}").fullmatch,
@@ -1005,6 +1046,7 @@ def main():
     run.add_argument("argv", nargs=argparse.REMAINDER, metavar="TOOL [ARGS...]",
                      help=", ".join([*TOOLS, "source"]))
     inspect = commands.add_parser("explain", help="preview a wrapper decision without execution")
+    inspect.add_argument("--parent", help="simulate an absolute parent path for rule matching")
     inspect.add_argument("argv", nargs=argparse.REMAINDER, metavar="TOOL [ARGS...]")
     options = parser.parse_args()
     LABEL = f"wxguard[{options.command}]"
@@ -1024,7 +1066,9 @@ def main():
     if not options.argv or options.argv[0] not in [*TOOLS, "source"]:
         run.error("expected a supported tool")
     LABEL = f"wxguard[{options.argv[0]}]"
-    return execute(options.argv[0], options.argv[1:], options.command == "explain")
+    if options.command == "explain":
+        return execute(options.argv[0], options.argv[1:], inspect=True, parent=options.parent)
+    return execute(options.argv[0], options.argv[1:])
 
 
 if __name__ == "__main__":

@@ -13,10 +13,11 @@ mkdir -p "$(dirname "$prefix")"
 mkdir -p "$prefix"
 mkdir -p "$prefix"/{bin,real,policy,policy/minisign_keys}
 touch "$prefix"/policy/{allowed_files,allowed_inline,allowed_domains}.txt
+printf '[]\n' > "$prefix/policy/rules.json"
 if (( EUID != 0 )); then
     chmod 600 "$prefix"/policy/{allowed_files,allowed_inline}.txt
 fi
-install -m 644 guard.py wxcontext.py "$prefix/"
+install -m 644 guard.py wxcontext.py wxgit.py "$prefix/"
 launcher() {
     printf "#!/bin/sh\nexec /usr/bin/python3 -IS '%s/guard.py' %s \"\$@\"\n" "$prefix" "$1" > "$2"
     chmod 755 "$2"
