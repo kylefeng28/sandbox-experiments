@@ -8,7 +8,7 @@ covers a dedicated inbox. Keep these boundaries clear in user-facing changes.
 ## Start here
 
 Read README.md and guard.py. install.sh captures the real tools and copies
-guard.py and hooks.sh into a fresh prefix. Test the installed launchers as
+guard.py, its sibling modules and hooks.sh into a fresh prefix. Test the installed launchers as
 well as the Python helpers. install_rules.py previews optional OS rules by
 default. Use a disposable VM for enforcement tests.
 
@@ -33,6 +33,7 @@ APIs so imports and unrelated operations still work when an API is unavailable.
 | GUI | Zenity | osascript critical alert |
 | SSH / terminal | Foreground /dev/tty with canonical input and echo | Same |
 | Metadata | user.quarantine and user.xdg.origin.url | com.apple.quarantine and binary plist WhereFroms via libc |
+| Parent identity | procfs exe, stat and boot ID | libproc proc_pidpath and proc_pidinfo |
 | Direct pipe identity | /proc/self/fd pipe inode | libproc proc_pidfdinfo with both endpoint handles |
 | Coordination | Abstract AF_UNIX listener first, shared filesystem fallback | Filesystem AF_UNIX socket in a private TMPDIR subdirectory |
 | Unix peer UID | SO_PEERCRED | getpeereid via libc |

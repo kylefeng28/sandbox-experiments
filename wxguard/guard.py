@@ -25,6 +25,11 @@ from urllib.parse import urlsplit
 import uuid
 
 ROOT = Path(__file__).resolve().parent
+# The installed launcher uses -IS, which excludes the script directory.
+sys.path.append(str(ROOT))
+import wxcontext
+
+PARENT = wxcontext.parent()
 POLICY = ROOT / "policy"
 LIMIT = 16 * 1024 * 1024
 MAC = sys.platform == "darwin"
@@ -73,7 +78,8 @@ def audit(decision, **fields):
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
                     or info.st_nlink != 1 or info.st_mode & 0o077):
                 raise OSError("unsafe audit file")
-            record = dict(time=time.time(), pid=os.getpid(), label=LABEL, decision=decision, **fields)
+            record = dict(time=time.time(), pid=os.getpid(), parent=PARENT._asdict(),
+                          label=LABEL, decision=decision, **fields)
             fcntl.flock(stream, fcntl.LOCK_EX)
             stream.write((json.dumps(record) + "\n").encode())
             stream.flush()
@@ -102,7 +108,7 @@ end run
 def details(reason, digest, data, scope):
     detail = f"  Always applies to {scope}.\n" if scope else ""
     preview = "Command" if reason.endswith("inline code") else "First 400 bytes"
-    return (f"  {reason}\n  SHA-256: {digest}\n"
+    return (f"  {reason}\n  {wxcontext.describe(PARENT)}\n  SHA-256: {digest}\n"
             f"  {preview}: {data[:400]!r}{'...' if len(data) > 400 else ''}\n{detail}")
 
 
@@ -809,6 +815,7 @@ def runtime(name, real, args):
 
 def explain(name, args):
     print("Tool:", name)
+    print(wxcontext.describe(PARENT))
     if name in TOOLS and os.getenv("WXGUARD_OFF") == "1" and not approval_disabled():
         print("Wrappers disabled for this command tree")
         return explain_result(True)

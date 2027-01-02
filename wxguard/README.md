@@ -16,6 +16,7 @@ system Python, the same trust stores and the same checks on script bytes.
 | SSH or headless approval | Foreground `/dev/tty`, 60-second timeout | Same |
 | Quarantine | `user.quarantine` via Python xattrs | `com.apple.quarantine` via libc |
 | Download origin | `user.xdg.origin.url` as UTF-8 | `com.apple.metadata:kMDItemWhereFroms` as a binary plist |
+| Parent executable and start time | procfs `exe`, `stat` and boot ID | libproc `proc_pidpath` and `proc_pidinfo` |
 | Direct anonymous pipe identity | procfs `/proc/self/fd/<fd>` | Sorted endpoint handles via [libproc `proc_pidfdinfo()`](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info.h) |
 | Pipeline approval socket | Abstract Unix socket first, filesystem Unix socket fallback | Filesystem Unix socket |
 | Peer UID check | `SO_PEERCRED` for either socket type | [`getpeereid()`](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/getpeereid.3.html) |
@@ -113,7 +114,7 @@ For an older installation, start a shell without the old wrappers on PATH
 and run `./install.sh "$HOME/.local/lib/wxguard-cli"` from this directory.
 Use `"$HOME/.local/lib/wxguard-cli/bin/wxguard" doctor` to inspect the new
 prefix. It starts with empty policy stores. Review any keys and allowlists
-before migrating them. Update the wrappers and guard.py together.
+before migrating them. Update the wrappers, guard.py and its Python modules together.
 
 ## Diagnose repeated prompts
 
@@ -131,8 +132,13 @@ report DEFER without network access. Exit 0 means ALLOW, 1 means ASK, DENY
 or DEFER, and 126 means inspection failed. Inline prompts label the command
 and escape the first 400 bytes in both interfaces.
 
+Prompts and `explain` show the immediate parent executable and PID. An
+intermediate shell or helper can be the parent. Check the actual path in
+the audit log before writing policy. If identity is unavailable, wxguard
+still performs ordinary content checks.
+
 Audit mode keeps enforcement active. It appends JSON Lines to the file above,
-including invocation arguments and approval events. Correlate records by PID
+including the parent path, PID, start identity, arguments and approval events. Correlate records by PID
 and time. Run `tail` in a second terminal after the first wrapper invocation.
 The log directory is private and the file is mode 0600. Logging failures
 produce a warning. **Arguments can contain secrets.** Simple HTTP(S) query

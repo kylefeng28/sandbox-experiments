@@ -21,6 +21,7 @@ from unittest.mock import Mock, patch
 
 import guard
 import install_rules
+import wxcontext
 
 SCRIPT = b'printf "reviewed:%s" "$1"\n'
 
@@ -466,6 +467,33 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         self.trust_inline(b"exit 7")
         self.call("bash", "-ec", "exit 7", code=7)
 
+    def test_parent(self):
+        result = self.call("wxguard", "explain", "sh", "-c", "true", code=1)
+        current = wxcontext.process(os.getpid())
+        self.assertIn(wxcontext.describe(current).encode(), result.stdout)
+        self.assertIn(b"Parent:", self.terminal("sh -c true", b"y"))
+        with patch("wxcontext.process", return_value=None):
+            self.assertIn("unavailable", wxcontext.describe(wxcontext.parent()))
+
+    @patch("ctypes.CDLL")
+    def test_darwin_parent(self, library):
+        def path(pid, buf, size):
+            buf.value = b"/usr/local/bin/nvim"
+            return len(buf.value)
+
+        def info(pid, flavor, arg, buf, size):
+            self.assertEqual((flavor, size), (3, 136))
+            struct.pack_into("=I", buf, 12, pid)
+            struct.pack_into("=QQ", buf, 120, 123, 45)
+            return size
+
+        library.return_value.proc_pidpath.side_effect = path
+        library.return_value.proc_pidinfo.side_effect = info
+        self.assertEqual(wxcontext.darwin_process(22), (22, "/usr/local/bin/nvim", "123.000045"))
+        library.return_value.proc_pidinfo.side_effect = None
+        library.return_value.proc_pidinfo.return_value = 0
+        self.assertIsNone(wxcontext.darwin_process(22))
+
     def test_explain(self):
         command = "touch should-not-exist"
         output = self.call("wxguard", "explain", "sh", "-c", command, code=1).stdout
@@ -488,6 +516,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             path = Path(folder) / "wxguard/audit.jsonl"
             records = [json.loads(line) for line in path.read_text().splitlines()]
             self.assertEqual([r["decision"] for r in records], ["invoke", "deny"])
+            self.assertEqual(records[0]["parent"]["pid"], os.getpid())
             self.assertEqual(records[0]["argv"], ["-c", command])
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.trust_inline()
