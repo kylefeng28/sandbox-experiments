@@ -87,6 +87,10 @@ def read_rules(path):
         raise ValueError("expected an array of rules")
     fields = {"name", "parent", "runtime", "executable", "subcommands"}
     for i, rule in enumerate(rules):
+        # Omitting the filter selects only operations with a validated parser.
+        # Explicit empty, null or unknown values are still configuration errors.
+        if isinstance(rule, dict):
+            rule.setdefault("subcommands", list(FLAGS))
         if (not isinstance(rule, dict) or set(rule) != fields
                 or any(not isinstance(rule[k], str) or not rule[k].isprintable() or not rule[k]
                        for k in fields - {"subcommands"})

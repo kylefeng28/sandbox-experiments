@@ -613,16 +613,20 @@ print([p.wait() for p in children])
         nvim = os.path.realpath(shutil.which("nvim"))
         rule = wxgit.read_rules(Path("examples/rules.json"))[0]
         rule.update(parent=nvim, executable=os.path.realpath(shutil.which("git")))
+        del rule["subcommands"]
         self.rules.write_text(json.dumps([rule]))
+        self.assertIn(b"rules.json: 1 Git rules", self.call("wxguard", "doctor").stdout)
         with tempfile.TemporaryDirectory(dir="/tmp") as folder:
             subprocess.run(["git", "init", "-q", folder], check=True)
             env = dict(os.environ, WXGUARD_DENY="1", WXGUARD_AUDIT="1",
                        XDG_STATE_HOME=folder, PATH=f"{self.root}/bin:{os.environ['PATH']}")
             cmd = ["nvim", "--headless", "-u", "NONE", "-n", "-i", "NONE"]
-            for filename in ("one.py", "two.py"):
-                git = f"git -C {folder} diff -- {filename}"
-                cmd.extend(["-c", f"call system(['sh', '-c', '{git}'])",
-                            "-c", "if v:shell_error | cquit | endif"])
+            for filename in ("guard.py", "test.py"):
+                (Path(folder) / filename).write_text("tracked\n")
+                subprocess.run(["git", "-C", folder, "add", "--", filename], check=True)
+                git = f"git -C {folder} ls-files -v --error-unmatch --full-name -z -- {filename}"
+                cmd.extend(["-c", f"let listing = system(['sh', '-c', '{git}'])",
+                            "-c", f"if v:shell_error || listing !~ '^H {filename}' | cquit | endif"])
             proc = subprocess.run([*cmd, "-c", "qa!"], cwd=folder, env=env,
                                   capture_output=True, timeout=8)
             self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -641,6 +645,11 @@ print([p.wait() for p in children])
             self.assertIsNone(wxgit.parse("sh", ["-c", "git -C /tmp " + suffix]), suffix)
         self.rules.write_text('[{"parent":"*"}]')
         self.assertIn(b"invalid Git rule", self.call("wxguard", "doctor", code=1).stdout)
+        rule = wxgit.read_rules(Path("examples/rules.json"))[0]
+        for value in ([], None, "*", ["push"]):
+            self.rules.write_text(json.dumps([dict(rule, subcommands=value)]))
+            with self.assertRaises(ValueError):
+                wxgit.read_rules(self.rules)
 
     def test_explain(self):
         command = "touch should-not-exist"

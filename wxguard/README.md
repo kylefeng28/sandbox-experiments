@@ -189,7 +189,13 @@ wxguard explain --parent /usr/bin/nvim sh -c 'git -C /tmp/project push'
 
 `--parent` simulates a path only for inspection. Rules match the immediate
 parent path, runtime (`sh`, `bash` or `zsh`), resolved Git path and subcommand
-exactly. The rule file must be a single-link regular file owned by your user
+exactly. Omit `subcommands` to allow all operations supported by wxguard's
+Git parser for that parent, shell and executable. This still excludes
+commands such as `push`, unknown options and arbitrary shell syntax.
+Use an explicit list to keep the scope fixed across upgrades. An empty list,
+`null` or an unknown subcommand is invalid.
+
+The rule file must be a single-link regular file owned by your user
 or root without group or other write permission. Invalid rules disable the
 whole rule file and are reported by `doctor`. Remove a rule to revoke it.
 Saved rules apply with `WXGUARD_DENY=1`, just like existing hash approvals.
