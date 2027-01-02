@@ -5,7 +5,7 @@ ConditionPathExists=/var/lib/linux-tcc/inventory.json
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -I /usr/local/lib/linux-tcc/enroll.py sync
+ExecStart=/usr/local/bin/linux-tcc sync
 UMask=0077
 Nice=10
 NoNewPrivileges=yes
