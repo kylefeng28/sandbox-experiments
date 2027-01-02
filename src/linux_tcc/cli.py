@@ -18,7 +18,9 @@ from .signing import load, save
 
 def dispatch():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--state", type=Path, default=Path("/var/lib/linux-tcc"))
+    default_state = (Path("/var/lib/linux-tcc") if os.geteuid() == 0 else
+                     Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "linux-tcc")
+    parser.add_argument("--state", type=Path, default=default_state, help="private inventory directory")
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init")
     init.add_argument("--manager", choices=["dpkg", "rpm", "pacman"])
@@ -42,12 +44,14 @@ def dispatch():
         command.add_argument("--download", action="store_true", help="fetch missing exact versions")
 
     args = parser.parse_args()
+    if getattr(args, "download", False) and args.mode in ("manual", "local"):
+        parser.error("--download requires automatic or strict verification")
     os.umask(0o077)
     if os.geteuid() == 0:
         os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
     directory = args.state
     if args.command == "init":
-        directory.mkdir(mode=0o700, exist_ok=True)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
         raise ValueError("state must be a private directory owned by the caller")
@@ -74,6 +78,7 @@ def dispatch():
         if args.command == "status":
             print("Manager", state["manager"])
             print("Manual paths", *state.get("manual", {}))
+            print("Strict updates", *state.get("strict", []))
             for label in ("approved", "pending", "excluded", "skipped"):
                 names = set(state.get(label, []))
                 if label == "skipped":
@@ -82,6 +87,8 @@ def dispatch():
             return 0
         options = Options(getattr(args, "mode", "auto"), getattr(args, "archives", None),
                           getattr(args, "download", False))
+        if options.archives is None:
+            options.archives = directory / "archives"
         if options.mode == "manual":
             manual(state, args.packages, args.yes)
             save(directory, state)

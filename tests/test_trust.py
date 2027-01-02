@@ -86,6 +86,14 @@ class TrustTests(unittest.TestCase):
             auth.return_value = ({self.path: self.digest}, [{"sha256": "archive"}])
             self.assertEqual(approve("auto")["level"], 3)
 
+    def test_strict_updates_remain_pending_without_evidence(self):
+        self.state.update(skipped=[], strict=["coreutils"])
+        with patch("linux_tcc.enrollment.authenticated_files", side_effect=p.Unavailable("missing")):
+            for _ in range(2):
+                self.assertEqual(enrollment.reconcile(self.state, {"coreutils": ["2"]}, "sync"), 1)
+                self.assertEqual(self.state["pending"], ["coreutils"])
+                self.assertFalse(self.state["approved"])
+
     def test_debian_chain(self):
         (self.root / "debian-archive-keyring.gpg").touch()
         (self.root / "repo_InRelease").touch()

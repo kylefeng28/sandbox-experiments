@@ -1,3 +1,4 @@
+from dataclasses import replace
 import os
 import subprocess
 import sys
@@ -77,6 +78,8 @@ def approve(manager, name, versions, options, automatic):
 
 def reconcile(state, current, command, requested=(), yes=False, options=None):
     manager = state["manager"]
+    options = options or Options()
+    strict = set(state.get("strict", []))
     old = state["installed"]
     approved = state["approved"]
     excluded = set(state.get("excluded", []))
@@ -109,7 +112,14 @@ def reconcile(state, current, command, requested=(), yes=False, options=None):
     state["installed"] = current
     for name in sorted(targets):
         try:
-            approved[name] = approve(manager, name, current[name], options or Options(), command == "sync")
+            policy = options
+            if name in strict and (command == "sync" or options.mode == "auto"):
+                policy = replace(options, mode="strict")
+            approved[name] = approve(manager, name, current[name], policy, command == "sync")
+            if policy.mode == "strict":
+                strict.add(name)
+            elif command == "enroll" and policy.mode == "local":
+                strict.discard(name)
             excluded.discard(name)
             pending.discard(name)
             if name in state["skipped"]:
@@ -117,6 +127,7 @@ def reconcile(state, current, command, requested=(), yes=False, options=None):
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             print(f"{name} {error}", file=sys.stderr)
             failed = True
+    state["strict"] = sorted(strict)
     state["excluded"] = sorted(excluded)
     state["pending"] = sorted(pending)
     print(f"{len(approved)} packages approved, {sum(len(p['files']) for p in approved.values())} executables, "
