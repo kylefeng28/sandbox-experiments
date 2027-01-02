@@ -12,13 +12,15 @@ def canonical(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
 
 
-def load(directory):
+def load(directory, with_signature=False):
     envelope = json.loads((directory / "inventory.json").read_bytes())
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         sig = Path(tmp) / "signature"
         sig.write_bytes(base64.b64decode(envelope["signature"], validate=True))
         run("openssl", "dgst", "-sha256", "-verify", directory / "public.pem",
             "-signature", sig, data=canonical(envelope["payload"]))
+    if with_signature:
+        return envelope["payload"], envelope["signature"]
     return envelope["payload"]
 
 

@@ -8,7 +8,9 @@ import stat
 import subprocess
 import sys
 
-from .enrollment import reconcile
+from .enrollment import GROUPS, manual, reconcile
+from .provenance import Options
+from .verification import verify
 from .packages import inventory
 from .process import run
 from .signing import load, save
@@ -25,8 +27,20 @@ def dispatch():
     enroll.add_argument("packages", nargs="*")
     commands.add_parser("exclude").add_argument("packages", nargs="+")
     commands.add_parser("status")
-    commands.add_parser("sync")
-    commands.add_parser("verify")
+    sync = commands.add_parser("sync")
+    check = commands.add_parser("verify")
+    check.add_argument("targets", nargs="*", help="executable paths or enrolled package names")
+    check.add_argument("--group", action="append", choices=GROUPS, default=[])
+    check.add_argument("-v", "--verbose", action="store_true")
+    for command in (enroll, sync, check):
+        levels = command.add_mutually_exclusive_group()
+        for mode in ("local", "strict"):
+            levels.add_argument("--" + mode, dest="mode", action="store_const", const=mode, default="auto")
+        if command is enroll:
+            levels.add_argument("--manual", dest="mode", action="store_const", const="manual")
+        command.add_argument("--archives", type=Path, help="additional package archive directory")
+        command.add_argument("--download", action="store_true", help="fetch missing exact versions")
+
     args = parser.parse_args()
     os.umask(0o077)
     if os.geteuid() == 0:
@@ -56,24 +70,32 @@ def dispatch():
                                  skipped=sorted(current), pending=[]))
             print(f"Recorded {len(current)} baseline packages. Run enroll to approve them.")
             return 0
-        state = load(directory)
+        state, signature = load(directory, with_signature=True)
         if args.command == "status":
             print("Manager", state["manager"])
+            print("Manual paths", *state.get("manual", {}))
             for label in ("approved", "pending", "excluded", "skipped"):
                 names = set(state.get(label, []))
                 if label == "skipped":
                     names -= set(state.get("excluded", []))
                 print(f"{label} ({len(names)})", *sorted(names))
             return 0
+        options = Options(getattr(args, "mode", "auto"), getattr(args, "archives", None),
+                          getattr(args, "download", False))
+        if options.mode == "manual":
+            manual(state, args.packages, args.yes)
+            save(directory, state)
+            return 0
         current = inventory(state["manager"])
+        if args.command == "verify":
+            return verify(state, current, signature, options, args.targets, args.group, args.verbose)
         if args.command == "sync" and current == state["installed"] and not state["pending"]:
             return 0
         status = reconcile(state, current, args.command, getattr(args, "packages", []),
-                           getattr(args, "yes", False))
-        if args.command != "verify":
-            if inventory(state["manager"]) != current:
-                raise ValueError("package set changed during scan, retry")
-            save(directory, state)
+                           getattr(args, "yes", False), options)
+        if inventory(state["manager"]) != current:
+            raise ValueError("package set changed during scan, retry")
+        save(directory, state)
         return status
 
 

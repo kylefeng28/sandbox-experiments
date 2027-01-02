@@ -1,7 +1,9 @@
+import os
 import subprocess
 import sys
 
-from .packages import has_pacman_signature, scan
+from .packages import has_pacman_signature, measure, scan
+from .provenance import Options, Unavailable, authenticated_files
 
 
 GROUPS = {
@@ -41,58 +43,77 @@ def review(names, manager, assume_yes):
     return selected
 
 
-def reconcile(state, current, command, requested=(), yes=False):
+def manual(state, paths, yes):
+    if not paths:
+        raise ValueError("--manual requires executable paths")
+    for target in paths:
+        path = os.path.abspath(target)
+        record = measure(path)
+        if not record:
+            raise ValueError(f"{path!r} is not a regular executable")
+        print(f"Level 1 manual approval {path!r} SHA-256 {record['sha256']}")
+        if yes or input("Approve these bytes [y/N]? ").strip().lower() == "y":
+            state.setdefault("manual", {})[path] = record
+
+
+def approve(manager, name, versions, options, automatic):
+    proofs = []
+    if options.mode != "local":
+        try:
+            hashes, proofs = authenticated_files(manager, name, versions, options)
+        except Unavailable as exc:
+            if options.mode == "strict":
+                raise
+            print(f"{name} — Level 2 fallback ({exc})", file=sys.stderr)
+    if not proofs and automatic and manager == "pacman" and not has_pacman_signature(name, versions):
+        raise ValueError("no recorded PGP validation, review manually")
+    files = scan(manager, name, versions)
+    if proofs and hashes != {path: record["sha256"] for path, record in files.items()}:
+        raise ValueError("executable set or digest differs from authenticated archive")
+    level = 3 if proofs else 2
+    print(f"{name} — Level {level}, {len(files)} executables")
+    return dict(files=files, level=level, proofs=proofs, source="automatic" if automatic else "manual")
+
+
+def reconcile(state, current, command, requested=(), yes=False, options=None):
     manager = state["manager"]
     old = state["installed"]
     approved = state["approved"]
     excluded = set(state.get("excluded", []))
     pending = set(state["pending"]) & current.keys()
     changed = {name for name in current if current[name] != old.get(name)}
-    if command == "verify":
-        failed = current != old or bool(pending)
-        if current != old:
-            print("Package inventory changed. Run sync.")
-        if pending:
-            print("Pending", *sorted(pending))
-        targets = approved.keys()
-    else:
-        failed = False
-        for name in (set(approved) - current.keys()) | changed:
+    failed = False
+    for name in (set(approved) - current.keys()) | changed:
+        approved.pop(name, None)
+    # A skipped baseline package remains skipped through upgrades.
+    pending.update(n for n in changed if n not in state["skipped"])
+    if command == "exclude":
+        for item in requested:
+            if "/" in item:
+                state.get("manual", {}).pop(os.path.abspath(item), None)
+            else:
+                excluded.add(item)
+        for name in excluded:
             approved.pop(name, None)
-        # A skipped baseline package remains skipped through upgrades.
-        pending.update(n for n in changed if n not in state["skipped"])
-        if command == "exclude":
-            excluded.update(requested)
-            for name in excluded:
-                approved.pop(name, None)
-            pending -= excluded
-            state["skipped"] = sorted(set(state["skipped"]) | excluded)
-            targets = set()
-        elif command == "sync":
-            targets = pending.copy()
-        else:
-            unknown = set(requested) - current.keys()
-            if unknown:
-                raise ValueError(f"unknown packages {sorted(unknown)}")
-            targets = review(requested or (current.keys() - approved.keys() - excluded), manager, yes)
+        pending -= excluded
+        state["skipped"] = sorted(set(state["skipped"]) | excluded)
+        targets = set()
+    elif command == "sync":
+        targets = pending.copy()
+    else:
+        unknown = set(requested) - current.keys()
+        if unknown:
+            raise ValueError(f"unknown packages {sorted(unknown)}")
+        targets = review(requested or (current.keys() - approved.keys() - excluded), manager, yes)
 
-        state["installed"] = current
+    state["installed"] = current
     for name in sorted(targets):
         try:
-            if name not in current or current[name] != state["installed"][name]:
-                raise ValueError("version changed or removed")
-            if command == "sync" and manager == "pacman" and not has_pacman_signature(name, current[name]):
-                raise ValueError("no recorded PGP validation, review manually")
-            files = scan(manager, name, current[name])
-            if command == "verify":
-                if files != approved[name]["files"]:
-                    raise ValueError("executable inventory changed")
-            else:
-                approved[name] = dict(files=files, source="automatic" if command == "sync" else "manual")
-                excluded.discard(name)
-                pending.discard(name)
-                if name in state["skipped"]:
-                    state["skipped"].remove(name)
+            approved[name] = approve(manager, name, current[name], options or Options(), command == "sync")
+            excluded.discard(name)
+            pending.discard(name)
+            if name in state["skipped"]:
+                state["skipped"].remove(name)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             print(f"{name} {error}", file=sys.stderr)
             failed = True

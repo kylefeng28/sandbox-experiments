@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from linux_tcc.verification import verify
+from linux_tcc.provenance import Options
 from linux_tcc import cli, enrollment as e, packages, signing
 
 
@@ -61,25 +63,27 @@ class Tests(unittest.TestCase):
     def test_lifecycle(self):
         state = dict(manager="pacman", installed={"old": ["1"]}, approved={}, pending=[], skipped=["old"])
         current = {"old": ["2"], "new": ["1"]}
-        with patch("linux_tcc.packages.candidates", return_value=[(str(self.exe), self.digest)]), \
+        with patch("linux_tcc.verification.has_pacman_signature", return_value=True), \
+                patch("linux_tcc.verification.candidates", return_value=[(str(self.exe), self.digest)]), \
+                patch("linux_tcc.packages.candidates", return_value=[(str(self.exe), self.digest)]), \
                 patch("linux_tcc.enrollment.has_pacman_signature", return_value=False) as signature:
-            self.assertEqual(e.reconcile(state, current, "sync"), 1)
+            self.assertEqual(e.reconcile(state, current, "sync", options=Options("local")), 1)
             self.assertEqual(state["pending"], ["new"])
             signature.return_value = True
-            self.assertEqual(e.reconcile(state, current, "sync"), 0)
+            self.assertEqual(e.reconcile(state, current, "sync", options=Options("local")), 0)
             self.assertEqual(list(state["approved"]), ["new"])
             self.exe.chmod(0o644)
-            self.assertEqual(e.reconcile(state, current, "verify"), 1)
+            self.assertEqual(verify(state, current, "sig", Options("local")), 1)
             self.exe.chmod(0o755)
             self.exe.write_bytes(b"bad")
             updated = dict(current, new=["2"])
-            self.assertEqual(e.reconcile(state, updated, "sync"), 1)
+            self.assertEqual(e.reconcile(state, updated, "sync", options=Options("local")), 1)
             self.assertFalse(state["approved"])
             self.assertEqual(e.reconcile(state, updated, "exclude", ["new"]), 0)
-            self.assertEqual(e.reconcile(state, current, "sync"), 0)
+            self.assertEqual(e.reconcile(state, current, "sync", options=Options("local")), 0)
             self.assertFalse(state["approved"])
             self.exe.write_bytes(b"hello")
-            self.assertEqual(e.reconcile(state, current, "enroll", ["new"], True), 0)
+            self.assertEqual(e.reconcile(state, current, "enroll", ["new"], True, Options("local")), 0)
             self.assertIn("new", state["approved"])
             self.assertEqual(e.reconcile(state, {"old": ["2"]}, "sync"), 0)
             self.assertFalse(state["approved"])
