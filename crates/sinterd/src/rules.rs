@@ -33,27 +33,47 @@ pub(crate) fn protected(path: &Path) -> io::Result<String> {
     for item in path.ancestors().skip(1) {
         let m = fs::symlink_metadata(item)?;
         if !m.is_dir() || m.uid() != 0 || m.mode() & 0o022 != 0 {
-            return Err(io::Error::other("insecure policy directory"));
+            return Err(io::Error::other(format!(
+                "{} must be a root-owned directory without group or other write access",
+                item.display()
+            )));
         }
     }
     let m = fs::symlink_metadata(path)?;
     if !m.is_file() || m.uid() != 0 || m.mode() & 0o022 != 0 || m.nlink() != 1 {
-        return Err(io::Error::other("insecure policy file"));
+        return Err(io::Error::other(format!(
+            "{} must be a root-owned regular file with one link and no group or other write access",
+            path.display()
+        )));
     }
     fs::read_to_string(path)
+}
+
+fn policy_error(error: io::Error) -> io::Error {
+    let hint = if error.kind() == io::ErrorKind::NotFound {
+        ". Create a baseline policy through enrollment, then run 'sudo sinterctl check-policy'"
+    } else {
+        ""
+    };
+    io::Error::new(
+        error.kind(),
+        format!("cannot read policy {CONFIG}: {error}{hint}"),
+    )
 }
 
 impl Rules {
     pub fn load() -> io::Result<Self> {
         let mut rules = Self::default();
-        rules.parse(&protected(Path::new(CONFIG))?, false)?;
+        rules.parse(&protected(Path::new(CONFIG)).map_err(policy_error)?, false)?;
         match protected(Path::new(SAVED)) {
             Ok(text) => rules.parse(&text, true)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(e) => return Err(e),
         }
         if rules.allow.is_empty() && rules.verified.is_empty() {
-            return Err(io::Error::other("no execution rules"));
+            return Err(io::Error::other(format!(
+                "{CONFIG} contains no allow or verified rules"
+            )));
         }
         Ok(rules)
     }
@@ -158,6 +178,19 @@ pub fn account(value: &str) -> io::Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_policy_points_to_enrollment_and_validation() {
+        let error = policy_error(io::Error::from_raw_os_error(2));
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let message = error.to_string();
+        assert!(message.contains("/etc/sinter/policy"));
+        assert!(message.contains("enrollment"));
+        assert!(message.contains("sinterctl check-policy"));
+
+        let denied = policy_error(io::ErrorKind::PermissionDenied.into());
+        assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
+        assert!(!denied.to_string().contains("enrollment"));
+    }
     #[test]
     fn requires_both_provenance_and_enrollment() {
         let mut r = Rules::default();
