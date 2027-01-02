@@ -17,6 +17,7 @@ system Python, the same trust stores and the same checks on script bytes.
 | Quarantine | `user.quarantine` via Python xattrs | `com.apple.quarantine` via libc |
 | Download origin | `user.xdg.origin.url` as UTF-8 | `com.apple.metadata:kMDItemWhereFroms` as a binary plist |
 | Parent executable and start time | procfs `exe`, `stat` and boot ID | libproc `proc_pidpath` and `proc_pidinfo` |
+| Editor rules and session grants | JSON Git rules, private files and `flock` | Same |
 | Direct anonymous pipe identity | procfs `/proc/self/fd/<fd>` | Sorted endpoint handles via [libproc `proc_pidfdinfo()`](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info.h) |
 | Pipeline approval socket | Abstract Unix socket first, filesystem Unix socket fallback | Filesystem Unix socket |
 | Peer UID check | `SO_PEERCRED` for either socket type | [`getpeereid()`](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/getpeereid.3.html) |
@@ -138,8 +139,8 @@ the audit log before writing policy. If identity is unavailable, wxguard
 still performs ordinary content checks.
 
 Audit mode keeps enforcement active. It appends JSON Lines to the file above,
-including the parent path, PID, start identity, arguments and approval events. Correlate records by PID
-and time. Run `tail` in a second terminal after the first wrapper invocation.
+including the parent path, PID, start identity, arguments and approval events.
+Correlate records by PID and time. Run `tail` in a second terminal after the first wrapper invocation.
 The log directory is private and the file is mode 0600. Logging failures
 produce a warning. **Arguments can contain secrets.** Simple HTTP(S) query
 strings and fragments are stripped, but inline commands, paths and other
@@ -207,6 +208,28 @@ no external diff or text conversion for diff. **Trust the repositories and
 Git environment involved.** Git configuration and filters can still run code.
 These rules cover all project directories and plugins of the specified parent.
 Use an exact hash instead when that scope is too broad.
+
+### Allow one Git operation for an editor session
+
+When an unapproved command fits the Git grammar above, choose **Session**
+in Zenity, **More options → Session** in the macOS alert, or **s** at the
+terminal. No permanent rule is required. For example, approving a session
+for `sh -c 'git -C /repo diff -- file.py'` covers supported `diff` requests
+for other files and projects from that same editor process. It leaves
+`git status`, other shells and other editor instances subject to their own
+checks. **Always** still saves the exact inline bytes across runtimes.
+
+Session grants include the parent executable, PID and process start identity,
+shell, resolved Git binary and subcommand. Requests for the same operation
+wait for the first prompt, then check the session grant before asking again.
+They use a private state directory under `$TMPDIR` or `/tmp`. Closing the
+parent ends the grant immediately. Later sessions reclaim files for exited
+parents. Root and `WXGUARD_DENY=1` ignore session grants. If the parent
+cannot be identified or state cannot be opened, the session option is omitted.
+
+Run `explain` from the actual parent to check an active session. Simulating
+a parent path only tests permanent rules. Session grants follow the same
+Git restrictions and repository trust assumptions as permanent rules.
 
 ## Disable checks for one trusted command
 

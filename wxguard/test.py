@@ -548,6 +548,91 @@ print(subprocess.call(cmd))
         self.call("sh", "-c", code, code=126)
         self.assertEqual(self.inline.read_text(), "")
 
+    @unittest.skipUnless(shutil.which("git"), "needs Git")
+    def test_git_session(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder, patch.dict(os.environ, TMPDIR=folder):
+            for name in ("one", "two"):
+                subprocess.run(["git", "init", "-q", Path(folder) / name], check=True)
+            code = f"git -C {folder}/one rev-parse --show-toplevel"
+            other = f"git -C {folder}/two rev-parse --is-inside-work-tree"
+            commands = [shlex.join(["sh", "-c", code]), shlex.join(["sh", "-c", other]),
+                        shlex.join(["wxguard", "explain", "sh", "-c", other]),
+                        shlex.join(["sh", "-c", f"git -C {folder}/two status --porcelain"])]
+            output = self.terminal("; ".join(commands), [b"s", b"n"], 126)
+            self.assertIn(b"Session allows", output)
+            self.assertIn(b"Git session: match", output)
+            self.assertEqual(output.count(b"Approval required"), 2, output)
+            self.assertEqual(self.inline.read_text(), "")
+            # A new shell process does not inherit the first shell's grant.
+            output = self.terminal(commands[1] + "; exit $?", b"n", 126)
+            self.assertIn(b"Approval required", output)
+            self.assertNotIn(b"[s] session", self.terminal("sh -c true", b"s", 126))
+
+    @unittest.skipUnless(shutil.which("git"), "needs Git")
+    def test_session_concurrent_paths(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder, patch.dict(os.environ, TMPDIR=folder):
+            subprocess.run(["git", "init", "-q", folder], check=True)
+            program = f"""
+import subprocess
+children = [subprocess.Popen(["sh", "-c", "git -C {folder} diff -- " + name])
+            for name in ["one", "two", "one"]]
+print([p.wait() for p in children])
+"""
+            cmd = shlex.join(["/usr/bin/python3", "-IS", "-c", program])
+            output = self.terminal(cmd, b"s", delay=0.2)
+            self.assertEqual(output.count(b"Approval required"), 1, output)
+            self.assertIn(b"[0, 0, 0]", output)
+
+    def test_session_scope(self):
+        identity = wxcontext.parent()
+        command = wxgit.Git("sh", "/usr/bin/git", "/tmp", "diff", [])
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, TMPDIR=folder):
+            with wxcontext.session_gate(identity, command, 1) as file:
+                wxcontext.save_session(file, identity)
+            self.assertTrue(wxcontext.session_active(identity, command))
+            self.assertFalse(wxcontext.session_active(identity, command._replace(runtime="bash")))
+            self.assertFalse(wxcontext.session_active(identity, command._replace(executable="/other/git")))
+            self.assertFalse(wxcontext.session_active(identity._replace(start="later"), command))
+            with patch("wxcontext.parent", return_value=identity._replace(start="later")):
+                self.assertFalse(wxcontext.session_active(identity, command))
+            wxcontext.session_path(identity, command, False).chmod(0o666)
+            self.assertFalse(wxcontext.session_active(identity, command))
+
+    def test_gui_session(self):
+        command = wxgit.Git("sh", "/usr/bin/git", "/tmp", "diff", [])
+        for mac in (True, False):
+            with patch.object(guard, "MAC", mac), patch("subprocess.run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, b"Session\n")
+                self.assertEqual(guard.gui_prompt("test", "sha", SCRIPT, "scope", command), b"s")
+                self.assertIn(b"all projects", run.call_args.kwargs["input"])
+                self.assertIn("session" if mac else "--extra-button=Session", run.call_args.args[0])
+                self.assertEqual(guard.gui_prompt("test", "sha", SCRIPT, "scope"), b"")
+
+    @unittest.skipUnless(shutil.which("nvim") and shutil.which("git"), "needs Neovim and Git")
+    def test_neovim_rule_and_audit(self):
+        nvim = os.path.realpath(shutil.which("nvim"))
+        rule = wxgit.read_rules(Path("examples/rules.json"))[0]
+        rule.update(parent=nvim, executable=os.path.realpath(shutil.which("git")))
+        self.rules.write_text(json.dumps([rule]))
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            subprocess.run(["git", "init", "-q", folder], check=True)
+            env = dict(os.environ, WXGUARD_DENY="1", WXGUARD_AUDIT="1",
+                       XDG_STATE_HOME=folder, PATH=f"{self.root}/bin:{os.environ['PATH']}")
+            cmd = ["nvim", "--headless", "-u", "NONE", "-n", "-i", "NONE"]
+            for filename in ("one.py", "two.py"):
+                git = f"git -C {folder} diff -- {filename}"
+                cmd.extend(["-c", f"call system(['sh', '-c', '{git}'])",
+                            "-c", "if v:shell_error | cquit | endif"])
+            proc = subprocess.run([*cmd, "-c", "qa!"], cwd=folder, env=env,
+                                  capture_output=True, timeout=8)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            audit = (Path(folder) / "wxguard/audit.jsonl").read_text()
+            events = [json.loads(line) for line in audit.splitlines()]
+            matches = [e for e in events if e.get("basis") == "rule"]
+            self.assertEqual(len(matches), 2, events)
+            self.assertEqual(matches[0]["parent"]["path"], nvim)
+            self.assertEqual(matches[0]["parent"], matches[1]["parent"])
+
     def test_git_grammar(self):
         for suffix in ("push", "status; id", "diff --ext-diff", "diff --output=out",
                        "diff -- $(id)", "ls-files >out", "status | cat", "rev-parse --eval",

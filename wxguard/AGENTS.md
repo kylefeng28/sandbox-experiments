@@ -22,6 +22,14 @@ default. Use a disposable VM for enforcement tests.
   and tagging succeed, without overwriting. Keep the 16 MiB bound on code and
   stdout downloads.
 
+wxcontext.py owns parent identity and short-lived approval state. Keep
+one-time decisions limited to identical pending requests. Session grants
+also bind to process start identity and a parsed Git operation. wxgit.py
+defines the literal Git grammar and validates rules.json. Only execute a
+rule or session match as validated argv. Never run its original shell text.
+Use `wxguard explain` and opt-in `WXGUARD_AUDIT=1` to diagnose actual editor
+commands. Keep sample rules opt-in and avoid logging secrets in tests.
+
 ## Linux and macOS (Darwin) are first-class targets
 
 Check both platforms for every change. Keep the README support table current.

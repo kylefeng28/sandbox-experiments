@@ -100,14 +100,21 @@ on run argv
     set bodyText to (current application's NSString's alloc()'s initWithData:payload encoding:(current application's NSUTF8StringEncoding)) as text
     set choices to {"Allow once", "Deny"}
     if item 2 of argv is "persist" then set choices to {"Allow once", "Always allow", "Deny"}
+    if item 2 of argv is "session" then set choices to {"Allow once", "More options", "Deny"}
     set alertResult to display alert (item 1 of argv) message bodyText as critical buttons choices default button "Allow once" cancel button "Deny"
+    if (button returned of alertResult) is "More options" then
+        set alertResult to display alert (item 1 of argv) message bodyText as critical buttons {"Session", "Always allow", "Deny"} default button "Deny" cancel button "Deny"
+    end if
     return button returned of alertResult
 end run
 """
 
 
-def details(reason, digest, data, scope):
+def details(reason, digest, data, scope, session=None):
     detail = f"  Always applies to {scope}.\n" if scope else ""
+    if session:
+        detail += (f"  Session allows {session.executable!a} {session.subcommand} via {session.runtime} "
+                   "in all projects until this parent exits.\n")
     if PARENT.start:
         detail += "  Includes identical requests already waiting from this parent.\n"
     preview = "Command" if reason.endswith("inline code") else "First 400 bytes"
@@ -122,15 +129,17 @@ def foreground(fd):
             and flags & termios.ICANON and flags & termios.ECHO)
 
 
-def prompt(tty, reason, digest, data, scope):
+def prompt(tty, reason, digest, data, scope, session=None):
     fd = tty.fileno()
     if not foreground(fd):
         raise Denied("approval needs a foreground terminal in normal line mode")
     header = style(tty, f"{LABEL}: Approval required", "prompt")
     choices = "[y] once, [a] always, [N] deny" if scope else "[y] once, [N] deny"
+    if session:
+        choices = "[y] once, [s] session, [a] always, [N] deny"
     question = style(tty, f"Allow? {choices}", "prompt")
     os.set_blocking(fd, False)
-    message = f"\n{header}\n{details(reason, digest, data, scope)}\n{question} ".encode()
+    message = f"\n{header}\n{details(reason, digest, data, scope, session)}\n{question} ".encode()
     if tty.write(message) != len(message):
         raise Denied("incomplete approval prompt")
     # Losing foreground ownership between the check and read must not
@@ -150,32 +159,38 @@ def prompt(tty, reason, digest, data, scope):
         signal.signal(signal.SIGTTIN, previous)
 
 
-def mac_prompt(reason, digest, data, scope):
+def mac_prompt(reason, digest, data, scope, session=None):
     # Only fixed script text goes to the AppleScript compiler.
     command = [OSASCRIPT, "-e", MAC_ALERT, f"{LABEL}: Approval required",
-               "persist" if scope else "once"]
-    result = subprocess.run(command, input=details(reason, digest, data, scope).encode(),
+               "session" if session else "persist" if scope else "once"]
+    result = subprocess.run(command, input=details(reason, digest, data, scope, session).encode(),
                             capture_output=True, timeout=PROMPT_TIMEOUT)
     if result.returncode == 0:
         if result.stdout.strip() == b"Allow once":
             return b"y"
+        if session and result.stdout.strip() == b"Session":
+            return b"s"
         if scope and result.stdout.strip() == b"Always allow":
             return b"a"
     return b""
 
 
-def gui_prompt(reason, digest, data, scope):
+def gui_prompt(reason, digest, data, scope, session=None):
     if MAC:
-        return mac_prompt(reason, digest, data, scope)
+        return mac_prompt(reason, digest, data, scope, session)
     # Keep the preview out of process listings. Text-info accepts plain stdin.
     command = [ZENITY, "--text-info", f"--title={LABEL}: Approval required",
                "--width=680", "--height=360",
                "--ok-label=Allow once", "--cancel-label=Deny"]
+    if session:
+        command.append("--extra-button=Session")
     if scope:
         command.append("--extra-button=Always")
-    result = subprocess.run(command, input=details(reason, digest, data, scope).encode(),
+    result = subprocess.run(command, input=details(reason, digest, data, scope, session).encode(),
                             stdout=subprocess.PIPE, timeout=PROMPT_TIMEOUT,
                             env={k: v for k, v in os.environ.items() if not k.startswith("ZENITY_")})
+    if session and result.returncode in (0, 1) and result.stdout.strip() == b"Session":
+        return b"s"
     if scope and result.returncode in (0, 1) and result.stdout.strip() == b"Always":
         return b"a"
     if result.returncode == 0 and not result.stdout.strip():
@@ -426,7 +441,7 @@ def remember(original, digest):
     log(f"saved approval in {database}", "saved")
 
 
-def approve(data, reason, original=None, snapshot=None, *, persist=True, pipeline=False):
+def approve(data, reason, original=None, snapshot=None, *, persist=True, pipeline=False, command=None):
     allowed, digest = trusted(data, original, snapshot)
     if allowed:
         audit("allow", basis="trusted", sha256=digest)
@@ -448,22 +463,40 @@ def approve(data, reason, original=None, snapshot=None, *, persist=True, pipelin
                         log(f"cannot mark local file: {error}")
         finally:
             os.close(fd)
+    if not approval_disabled() and wxcontext.session_active(PARENT, command):
+        audit("allow", basis="session", sha256=digest)
+        return "session"
     mode = backend()
     if mode not in ("tty", "gui"):
         log(f"untrusted {reason} (SHA-256 {digest})")
         raise Denied(f"approval {mode}")
-    request = [LABEL, reason, digest, persist, mode]
+    request = [LABEL, reason, digest, persist, mode, command]
     with wxcontext.pending(PARENT, request, PROMPT_TIMEOUT + 1) as decision:
         if decision.shared:
             audit("shared", result=decision.result, sha256=digest)
+            if decision.result == "session" and wxcontext.session_active(PARENT, command):
+                return "session"
             if decision.result != "allow":
                 raise Denied("matching request denied")
             return
-        ask(mode, data, reason, digest, original, persist, pipeline)
-        decision.result = "allow"
+        with wxcontext.session_gate(PARENT, command, PROMPT_TIMEOUT) as gate:
+            if gate is not None and gate.read(8) == b"session":
+                decision.result = "session"
+            else:
+                session = command if gate is not None else None
+                result = ask(mode, data, reason, digest, original, persist, pipeline, session)
+                if result == "session":
+                    wxcontext.save_session(gate, PARENT)
+                    log(f"approved git {command.subcommand} for parent PID {PARENT.pid}", "saved")
+                    decision.result = "session"
+                else:
+                    decision.result = "allow"
+        if decision.result == "session":
+            audit("allow", basis="session", sha256=digest)
+            return "session"
 
 
-def ask(mode, data, reason, digest, original, persist, pipeline):
+def ask(mode, data, reason, digest, original, persist, pipeline, session):
     if pipeline:
         # The foreground prompt already includes the full pipeline warning.
         if mode != "tty" or not sys.stderr.isatty():
@@ -475,13 +508,15 @@ def ask(mode, data, reason, digest, original, persist, pipeline):
         scope = None
     audit("ask", backend=mode, sha256=digest)
     if mode == "gui":
-        answer = gui_prompt(reason, digest, data, scope)
+        answer = gui_prompt(reason, digest, data, scope, session)
     else:
         with open("/dev/tty", "r+b", buffering=0) as tty:
-            answer = prompt(tty, reason, digest, data, scope)
+            answer = prompt(tty, reason, digest, data, scope, session)
     if answer in (b"y", b"yes"):
         audit("allow", basis="once", sha256=digest)
         return
+    if session and answer in (b"s", b"session"):
+        return "session"
     if persist and answer in (b"a", b"always"):
         try:
             remember(original, digest)
@@ -827,7 +862,9 @@ def runtime(name, real, args):
         if rule:
             audit("allow", basis="rule", rule=rule)
             command.execute()
-        approve(os.fsencode(args[index]), f"{name} inline code")
+        result = approve(os.fsencode(args[index]), f"{name} inline code", command=command)
+        if result == "session":
+            command.execute()
     elif kind == "stdin" and not os.isatty(0):
         data, approved = read_code(name)
         if approved:
@@ -894,8 +931,13 @@ def explain(name, args, parent):
             return explain_result(True)
     allowed, _ = trusted(data, None, None, print)
     if kind == "inline":
-        rule = git_rule(parent or PARENT.path, wxgit.parse(name, args), print)
+        command = wxgit.parse(name, args)
+        rule = git_rule(parent or PARENT.path, command, print)
         allowed = allowed or bool(rule)
+        if command and parent is None:
+            active = not approval_disabled() and wxcontext.session_active(PARENT, command)
+            print("Git session:", "match" if active else "no active approval")
+            allowed = allowed or active
     return explain_result(allowed)
 
 
