@@ -854,11 +854,50 @@ print([p.wait() for p in children])
         self.marked(path)
         self.check_origin(path)
 
+    def test_install_update(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "existing installation"
+            subprocess.run(["./install.sh", root], check=True, capture_output=True)
+            policy = root / "policy"
+            (policy / "rules.json").write_bytes(Path("examples/rules.json").read_bytes())
+            (policy / "allowed_inline.txt").write_text(hashlib.sha256(SCRIPT).hexdigest()+"\n")
+            (policy / "allowed_files.txt").chmod(0o400)
+            (policy / "minisign_keys/sample.pub").write_text("preserve me")
+            (policy / "allowed_domains.txt").unlink()
+            stores = [p for p in policy.rglob("*") if p.is_file()]
+
+            def snapshot():
+                return [(p.read_bytes(), p.stat().st_mode, p.stat().st_mtime_ns) for p in stores]
+
+            before = snapshot()
+            link = root / "real/sh"
+            inode = link.lstat().st_ino
+            (root / "real/bash").unlink()
+            (root / "guard.py").write_text("old version")
+            (root / "bin/sh").write_text("old wrapper")
+            (root / "wxgit.py").unlink()
+            env = dict(os.environ, PATH=f"{root}/bin:/usr/bin:/bin", WXGUARD_DENY="1")
+            for _ in range(2):
+                result = subprocess.run(["./install.sh", root], env=env, capture_output=True, check=True)
+                self.assertIn(b"Updated wxguard", result.stdout)
+                self.assertEqual(snapshot(), before)
+                self.assertEqual(link.lstat().st_ino, inode)
+                self.assertNotEqual((root / "real/bash").resolve(), root / "bin/bash")
+                self.assertTrue((policy / "allowed_domains.txt").is_file())
+                for name in ("guard.py", "wxcontext.py", "wxgit.py"):
+                    self.assertEqual((root / name).read_bytes(), Path(name).read_bytes())
+                run = subprocess.run([root / "bin/sh"], input=SCRIPT, capture_output=True,
+                                     env=env, timeout=5, check=True)
+                self.assertEqual(run.stdout, b"reviewed:")
+                self.assertFalse(list(root.glob(".install.*")))
+
     def test_install_collision(self):
-        self.trust()
-        result = subprocess.run(["./install.sh", self.root], capture_output=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(hashlib.sha256(SCRIPT).hexdigest(), self.hashes.read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / "keep"
+            marker.write_text("existing file")
+            result = subprocess.run(["./install.sh", folder], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(list(Path(folder).iterdir()), [marker])
 
     @unittest.skipUnless(shutil.which("gpg") and shutil.which("gpgv"), "requires GnuPG")
     def test_signature(self):

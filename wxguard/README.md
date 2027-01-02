@@ -79,8 +79,28 @@ system Python, the same trust stores and the same checks on script bytes.
 For an administrator-owned test installation use
 `sudo ./install.sh /opt/wxguard` and set `wx=/opt/wxguard` instead. This selects
 only /usr/bin and /bin, excluding user-managed Homebrew tools. Never run this
-experiment as a privileged command filter. Both installs refuse existing
-directories. A user-writable install offers no protection from that user.
+experiment as a privileged command filter. A user-writable install offers no
+protection from that user.
+
+## Update an existing installation
+
+From this checkout, rerun the installer with the same prefix.
+
+```bash
+./install.sh
+"$HOME/.local/lib/wxguard/bin/wxguard" doctor
+```
+
+For a custom prefix use `./install.sh /absolute/path/to/wxguard`. For the
+administrator-owned prefix use `sudo ./install.sh /opt/wxguard`.
+
+The installer refreshes wrappers, hooks and Python modules. It preserves
+`policy/rules.json`, allowlists, keys and existing `real/` symlinks, including
+broken links that may need manual repair. Missing policy files get empty
+defaults. Missing tool links are discovered on PATH, skipping this installation's
+wrappers. Check for other wrappers on PATH before updating. The installer
+refuses unrelated directories. Reload the hooks in shells that already sourced
+them, or start a new shell.
 
 ## Inspect the installation and preview execution
 
@@ -110,12 +130,6 @@ the third example above requests execution. Use `wxguard --help` for usage.
   decides trust. Execution checks the bytes again.
 - **exec TOOL ...** applies the same checks as the installed wrapper. Use it
   explicitly when another executable takes precedence on PATH.
-
-For an older installation, start a shell without the old wrappers on PATH
-and run `./install.sh "$HOME/.local/lib/wxguard-cli"` from this directory.
-Use `"$HOME/.local/lib/wxguard-cli/bin/wxguard" doctor` to inspect the new
-prefix. It starts with empty policy stores. Review any keys and allowlists
-before migrating them. Update the wrappers, guard.py and its Python modules together.
 
 ## Diagnose repeated prompts
 
