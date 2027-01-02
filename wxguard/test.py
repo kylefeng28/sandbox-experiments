@@ -89,7 +89,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(proc.returncode, code, proc.stderr)
         return proc
 
-    def terminal(self, command, answer=None, code=0):
+    def terminal(self, command, answer=None, code=0, delay=0):
         master, slave = pty.openpty()
         env = dict(os.environ, PATH=f"{self.root}/bin:/usr/bin:/bin",
                    WXGUARD_DENY="0", WXGUARD_PROMPT="tty", NO_COLOR="1")
@@ -118,6 +118,8 @@ os.execv("/bin/bash", ["bash", "-c", sys.argv[1]])
                     break
                 output += chunk
                 if sent < len(answers) and output.count(b"[N] deny") > sent:
+                    if delay:
+                        time.sleep(delay)
                     os.write(master, answers[sent] + b"\n")
                     sent += 1
         finally:
@@ -266,6 +268,23 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         output = self.terminal(f"curl -s {self.url} | cat | sh", [b"y", b"n"], 126)
         self.assertNotIn(b"wxguard[curl | sh]", output)
         self.assertEqual(output.count(b"Approval required"), 2)
+
+    def test_concurrent_requests(self):
+        # One parent and three identical argv vectors. The last request
+        # arrives after its siblings have already used the shared answer.
+        program = """
+import subprocess
+cmd = ["sh", "-c", "exit 8"]
+pair = [subprocess.Popen(cmd) for _ in range(2)]
+print([p.wait() for p in pair], flush=True)
+print(subprocess.call(cmd))
+"""
+        cmd = shlex.join(["/usr/bin/python3", "-IS", "-c", program])
+        for choice, expected in ((b"y", b"[8, 8]"), (b"n", b"[126, 126]")):
+            output = self.terminal(cmd, [choice, b"n"], delay=0.2)
+            self.assertEqual(output.count(b"Approval required"), 2, output)
+            self.assertIn(expected, output)
+            self.assertTrue(output.strip().endswith(b"126"), output)
 
     def test_background(self):
         for setup in ("set -m; sh -c true & wait $!", "stty -icanon; sh -c true"):

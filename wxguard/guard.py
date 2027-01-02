@@ -107,6 +107,8 @@ end run
 
 def details(reason, digest, data, scope):
     detail = f"  Always applies to {scope}.\n" if scope else ""
+    if PARENT.start:
+        detail += "  Includes identical requests already waiting from this parent.\n"
     preview = "Command" if reason.endswith("inline code") else "First 400 bytes"
     return (f"  {reason}\n  {wxcontext.describe(PARENT)}\n  SHA-256: {digest}\n"
             f"  {preview}: {data[:400]!r}{'...' if len(data) > 400 else ''}\n{detail}")
@@ -446,6 +448,21 @@ def approve(data, reason, original=None, snapshot=None, *, persist=True, pipelin
         finally:
             os.close(fd)
     mode = backend()
+    if mode not in ("tty", "gui"):
+        log(f"untrusted {reason} (SHA-256 {digest})")
+        raise Denied(f"approval {mode}")
+    request = [LABEL, reason, digest, persist, mode]
+    with wxcontext.pending(PARENT, request, PROMPT_TIMEOUT + 1) as decision:
+        if decision.shared:
+            audit("shared", result=decision.result, sha256=digest)
+            if decision.result != "allow":
+                raise Denied("matching request denied")
+            return
+        ask(mode, data, reason, digest, original, persist, pipeline)
+        decision.result = "allow"
+
+
+def ask(mode, data, reason, digest, original, persist, pipeline):
     if pipeline:
         # The foreground prompt already includes the full pipeline warning.
         if mode != "tty" or not sys.stderr.isatty():
@@ -455,15 +472,12 @@ def approve(data, reason, original=None, snapshot=None, *, persist=True, pipelin
     scope = "this path and SHA-256" if original else "these bytes across inline code and streams"
     if not persist:
         scope = None
-    if mode in ("gui", "tty"):
-        audit("ask", backend=mode, sha256=digest)
+    audit("ask", backend=mode, sha256=digest)
     if mode == "gui":
         answer = gui_prompt(reason, digest, data, scope)
-    elif mode == "tty":
+    else:
         with open("/dev/tty", "r+b", buffering=0) as tty:
             answer = prompt(tty, reason, digest, data, scope)
-    else:
-        raise Denied(f"approval {mode}")
     if answer in (b"y", b"yes"):
         audit("allow", basis="once", sha256=digest)
         return

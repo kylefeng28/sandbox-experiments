@@ -146,6 +146,17 @@ strings and fragments are stripped, but inline commands, paths and other
 arguments can still expose private data. Use audit mode briefly and remove
 the log when finished. It does not record script file bodies or stdin.
 
+### Concurrent prompts
+
+When identical requests from the same parent process overlap, a single
+prompt covers the requests already waiting. This includes **Allow once**
+and denial. Later requests need their own decision. Matching includes the
+command arguments, environment, working directory, input digest, prompt
+type and installation. Different command text still needs separate approval.
+The wrappers use a locked file in a private directory under `$TMPDIR` (default
+`/tmp`). They unlink it before publishing the result to waiting wrappers.
+If the state directory or parent identity is unavailable, prompts stay separate.
+
 ## Disable checks for one trusted command
 
 ```bash
