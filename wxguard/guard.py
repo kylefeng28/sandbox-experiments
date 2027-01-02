@@ -48,6 +48,39 @@ def log(message, kind="warning"):
     print(style(sys.stderr, LABEL + ":", kind), message, file=sys.stderr, flush=True)
 
 
+def audit_path():
+    base = os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state"
+    return Path(base) / "wxguard/audit.jsonl"
+
+
+def redact(text):
+    return re.sub(r"""(https?://[^\s?#'"]+)[?#][^\s'"]*""", r"\1", text)
+
+
+def audit(decision, **fields):
+    if os.getenv("WXGUARD_AUDIT") != "1":
+        return
+    try:
+        path = audit_path()
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory = path.parent.lstat()
+        if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.geteuid()
+                or directory.st_mode & 0o077):
+            raise OSError("unsafe audit directory")
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW
+        with os.fdopen(os.open(path, flags, 0o600), "ab") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_nlink != 1 or info.st_mode & 0o077):
+                raise OSError("unsafe audit file")
+            record = dict(time=time.time(), pid=os.getpid(), label=LABEL, decision=decision, **fields)
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            stream.write((json.dumps(record) + "\n").encode())
+            stream.flush()
+    except (OSError, RuntimeError) as error:
+        log(f"cannot write audit log: {ascii(str(error))}")
+
+
 PROMPT_TIMEOUT = 60
 ZENITY = "/usr/bin/zenity"
 OSASCRIPT = "/usr/bin/osascript"
@@ -68,8 +101,9 @@ end run
 
 def details(reason, digest, data, scope):
     detail = f"  Always applies to {scope}.\n" if scope else ""
+    preview = "Command" if reason.endswith("inline code") else "First 400 bytes"
     return (f"  {reason}\n  SHA-256: {digest}\n"
-            f"  First 400 bytes: {data[:400]!r}\n{detail}")
+            f"  {preview}: {data[:400]!r}{'...' if len(data) > 400 else ''}\n{detail}")
 
 
 def foreground(fd):
@@ -330,7 +364,8 @@ def trusted(data, original, snapshot, report=None):
         return True, digest
     if report:
         report("SHA-256: " + digest)
-        report(f"Hash allowlist: {'match' if matched else 'no match'} ({database}, path + SHA-256)")
+        scope = "path + SHA-256" if original else "exact bytes"
+        report(f"Hash allowlist: {'match' if matched else 'no match'} ({database}, {scope})")
     return verified or matched, digest
 
 
@@ -346,10 +381,16 @@ def show(path):
         snapshot = Path(folder) / "entry"
         snapshot.write_bytes(data)
         allowed, _ = trusted(data, path, snapshot, print)
+    return explain_result(allowed)
+
+
+def explain_result(allowed):
     if allowed:
         print("Decision: ALLOW")
         return 0
-    if backend() in ("gui", "tty"):
+    mode = backend()
+    print("Interactive approval:", mode)
+    if mode in ("gui", "tty"):
         print("Decision: ASK (interactive approval required)")
         return 1
     print("Decision: DENY (approval unavailable)")
@@ -379,6 +420,7 @@ def remember(original, digest):
 def approve(data, reason, original=None, snapshot=None, *, persist=True, pipeline=False):
     allowed, digest = trusted(data, original, snapshot)
     if allowed:
+        audit("allow", basis="trusted", sha256=digest)
         if pipeline:
             log(f"Previously approved. {reason}")
         return
@@ -407,6 +449,8 @@ def approve(data, reason, original=None, snapshot=None, *, persist=True, pipelin
     scope = "this path and SHA-256" if original else "these bytes across inline code and streams"
     if not persist:
         scope = None
+    if mode in ("gui", "tty"):
+        audit("ask", backend=mode, sha256=digest)
     if mode == "gui":
         answer = gui_prompt(reason, digest, data, scope)
     elif mode == "tty":
@@ -415,10 +459,12 @@ def approve(data, reason, original=None, snapshot=None, *, persist=True, pipelin
     else:
         raise Denied(f"approval {mode}")
     if answer in (b"y", b"yes"):
+        audit("allow", basis="once", sha256=digest)
         return
     if persist and answer in (b"a", b"always"):
         try:
             remember(original, digest)
+            audit("allow", basis="saved", sha256=digest)
         except OSError as error:
             raise Denied(f"cannot save approval ({error.strerror}), use y for one run") from error
         return
@@ -637,10 +683,14 @@ def release(name, data, origin):
         peer.sendall(hashlib.sha256(data).digest())
 
 
+def listed_origin(parts):
+    return parts.scheme == "https" and "https://" + parts.netloc.lower() in entries("allowed_domains.txt")
+
+
 def download(name, real, args):
     flags, url, output, parts = download_args(name, args)
     origin = parts._replace(query="", fragment="").geturl()
-    trusted = parts.scheme == "https" and "https://" + parts.netloc.lower() in entries("allowed_domains.txt")
+    trusted = listed_origin(parts)
     mode = os.fstat(1).st_mode
     redirected = output == "-" and stat.S_ISREG(mode)
     if redirected:
@@ -663,6 +713,7 @@ def download(name, real, args):
                 return status
             mark(temp.fileno(), origin)
             os.link(temp.name, dest)
+            audit("publish", path=str(dest))
         return 0
 
     with subprocess.Popen([*cmd, url], stdout=subprocess.PIPE) as child:
@@ -731,6 +782,8 @@ def runtime(name, real, args):
         approve(os.fsencode(args[index]), f"{name} inline code")
     elif kind == "stdin" and not os.isatty(0):
         data, approved = read_code(name)
+        if approved:
+            audit("allow", basis="pipeline", sha256=hashlib.sha256(data).hexdigest())
         if data and not approved:
             if piped:
                 log(f"pipe into {name} stdin")
@@ -754,16 +807,56 @@ def runtime(name, real, args):
     os.execv(real, [str(real), *args])
 
 
-def execute(name, args):
+def explain(name, args):
+    print("Tool:", name)
+    if name in TOOLS and os.getenv("WXGUARD_OFF") == "1" and not approval_disabled():
+        print("Wrappers disabled for this command tree")
+        return explain_result(True)
+    if name in ("curl", "wget"):
+        _, _, output, parts = download_args(name, args)
+        print("Origin:", ascii(parts._replace(query="", fragment="").geturl()))
+        if output != "-":
+            print("Named download requires successful transfer, tagging and publication")
+        else:
+            listed = listed_origin(parts)
+            print("Listed HTTPS origin:", listed)
+            print("Stdout policy depends on destination and downloaded bytes")
+        print("Decision: DEFER (no network request made)")
+        return 1
+    kind, index = target(name, args)
+    print("Input:", kind)
+    if kind == "file":
+        return show(Path(args[index]))
+    if kind == "inline":
+        data = os.fsencode(args[index])
+        print("Command:", ascii(args[index]))
+    elif os.isatty(0):
+        print("Interactive terminal")
+        return explain_result(True)
+    else:
+        data = bounded(sys.stdin.buffer)
+        if not data:
+            print("Empty stdin")
+            return explain_result(True)
+    allowed, _ = trusted(data, None, None, print)
+    return explain_result(allowed)
+
+
+def execute(name, args, inspect=False):
+    if name == "source" and (len(args) != 1 or args[0].startswith(("-", "+"))):
+        raise Denied("expected a source path")
+    if name != "source" and not (ROOT / "real" / name).is_symlink():
+        raise Denied("unknown runtime")
+    if inspect:
+        return explain(name, args)
+    if os.getenv("WXGUARD_AUDIT") == "1":
+        audit("invoke", tool=name, argv=[redact(arg) for arg in args])
     real = ROOT / "real" / name
     if name in TOOLS and os.getenv("WXGUARD_OFF") == "1" and not approval_disabled():
+        audit("bypass")
         os.execv(real, [name, *args])
     if name in ("curl", "wget"):
         return download(name, real, args)
-    if name == "source" and (len(args) != 1 or args[0].startswith(("-", "+"))):
-        raise Denied("expected a source path")
-    if name != "source" and (Path(name).name != name or not real.is_symlink()):
-        raise Denied("unknown runtime")
     return runtime(name, real, args)
 
 
@@ -890,6 +983,8 @@ def main():
     # Capture the tool together with its arguments so argparse preserves its "--".
     run.add_argument("argv", nargs=argparse.REMAINDER, metavar="TOOL [ARGS...]",
                      help=", ".join([*TOOLS, "source"]))
+    inspect = commands.add_parser("explain", help="preview a wrapper decision without execution")
+    inspect.add_argument("argv", nargs=argparse.REMAINDER, metavar="TOOL [ARGS...]")
     options = parser.parse_args()
     LABEL = f"wxguard[{options.command}]"
     if options.command == "doctor":
@@ -908,7 +1003,7 @@ def main():
     if not options.argv or options.argv[0] not in [*TOOLS, "source"]:
         run.error("expected a supported tool")
     LABEL = f"wxguard[{options.argv[0]}]"
-    return execute(options.argv[0], options.argv[1:])
+    return execute(options.argv[0], options.argv[1:], options.command == "explain")
 
 
 if __name__ == "__main__":
@@ -916,5 +1011,6 @@ if __name__ == "__main__":
         status = main()
         sys.exit(status if status >= 0 else 128 - status)
     except (Denied, OSError, termios.error, ValueError, subprocess.TimeoutExpired) as error:
+        audit("deny", reason=redact(str(error)))
         log("blocked: " + ascii(str(error)), "blocked")
         sys.exit(126)

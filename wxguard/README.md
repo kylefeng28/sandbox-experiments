@@ -115,6 +115,31 @@ Use `"$HOME/.local/lib/wxguard-cli/bin/wxguard" doctor` to inspect the new
 prefix. It starts with empty policy stores. Review any keys and allowlists
 before migrating them. Update the wrappers and guard.py together.
 
+## Diagnose repeated prompts
+
+```bash
+wxguard explain sh -c 'git -C /path/to/project status --porcelain'
+wxguard explain python3 ./build.py
+WXGUARD_AUDIT=1 nvim
+tail -f "${XDG_STATE_HOME:-$HOME/.local/state}/wxguard/audit.jsonl"
+```
+
+`explain TOOL ...` uses the wrapper's argument parser and trust checks without
+running the requested tool, marking files, prompting or saving approvals.
+For interpreter stdin it consumes redirected input through EOF. Downloads
+report DEFER without network access. Exit 0 means ALLOW, 1 means ASK, DENY
+or DEFER, and 126 means inspection failed. Inline prompts label the command
+and escape the first 400 bytes in both interfaces.
+
+Audit mode keeps enforcement active. It appends JSON Lines to the file above,
+including invocation arguments and approval events. Correlate records by PID
+and time. Run `tail` in a second terminal after the first wrapper invocation.
+The log directory is private and the file is mode 0600. Logging failures
+produce a warning. **Arguments can contain secrets.** Simple HTTP(S) query
+strings and fragments are stripped, but inline commands, paths and other
+arguments can still expose private data. Use audit mode briefly and remove
+the log when finished. It does not record script file bodies or stdin.
+
 ## Disable checks for one trusted command
 
 ```bash

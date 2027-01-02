@@ -1,5 +1,6 @@
 import ctypes
 import hashlib
+import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
@@ -464,6 +465,39 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             self.call(exe.name, flag, "unreviewed", code=126)
         self.trust_inline(b"exit 7")
         self.call("bash", "-ec", "exit 7", code=7)
+
+    def test_explain(self):
+        command = "touch should-not-exist"
+        output = self.call("wxguard", "explain", "sh", "-c", command, code=1).stdout
+        self.assertIn(b"Decision: DENY", output)
+        self.assertIn(b"allowed_inline.txt", output)
+        self.trust_inline(command.encode())
+        self.assertIn(b"Decision: ALLOW", self.call("wxguard", "explain", "sh", "-c", command).stdout)
+        self.call("wxguard", "explain", "sh", data=command.encode())
+        self.assertFalse((self.base / "should-not-exist").exists())
+        self.call("wxguard", "explain", "sh", self.file, code=1)
+        result = self.call("wxguard", "explain", "curl", self.url+"?secret", code=1)
+        self.assertIn(b"DEFER", result.stdout)
+        self.assertNotIn(b"secret", result.stdout)
+
+    def test_audit(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(
+                os.environ, WXGUARD_AUDIT="1", XDG_STATE_HOME=folder):
+            command = "git -C /tmp status"
+            self.call("sh", "-c", command, code=126)
+            path = Path(folder) / "wxguard/audit.jsonl"
+            records = [json.loads(line) for line in path.read_text().splitlines()]
+            self.assertEqual([r["decision"] for r in records], ["invoke", "deny"])
+            self.assertEqual(records[0]["argv"], ["-c", command])
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.trust_inline()
+            self.call("curl", "-s", self.url+"?secret#hidden")
+            self.assertNotIn("secret", path.read_text())
+            self.assertIn('"basis": "trusted"', path.read_text())
+            size = path.stat().st_size
+            path.chmod(0o644)
+            self.assertIn(b"unsafe audit file", self.call("sh", data=SCRIPT).stderr)
+            self.assertEqual(path.stat().st_size, size)
 
     def test_cli(self):
         self.assertIn(b"exec", self.call("wxguard", "--help").stdout)
