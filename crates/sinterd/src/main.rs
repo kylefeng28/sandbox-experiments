@@ -10,7 +10,7 @@ use sinter_policy::Mode;
 use sinterd::{config::Config, rules};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const USAGE: &str = "Usage: sinterd run MOUNT_PATH [UID]
        sinterd monitor MOUNT_PATH
@@ -23,22 +23,49 @@ Run reads /etc/sinter/config.toml. Standalone requires a non-root UID.
 Monitor only observes. Foreground lockdown and standalone block immediately.
 Service monitors until reboot, standalone confirmation and desktop readiness.";
 
+struct Execution {
+    pid: i32,
+    path_hint: Option<PathBuf>,
+    digest: io::Result<rules::Hash>,
+}
+
+impl Execution {
+    fn capture(pid: i32, file: &std::fs::File) -> Self {
+        Self {
+            pid,
+            path_hint: std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok(),
+            digest: measure(file),
+        }
+    }
+
+    fn record(&self, event: &str) -> Value {
+        let mut record = json!({
+            "event": event,
+            "pid": self.pid,
+            "path_hint": self.path_hint.as_ref().map(|p| p.to_string_lossy()),
+        });
+        match &self.digest {
+            Ok(hash) => record["sha256"] = json!(hex::encode(hash)),
+            Err(err) => record["measurement_error"] = json!(err.to_string()),
+        }
+        record
+    }
+
+    fn decision(&self, allow: bool, reason: &str) -> Value {
+        let mut record = self.record("decision");
+        if self.digest.is_err() {
+            record["sha256"] = Value::Null;
+        }
+        record["allow"] = json!(allow);
+        record["reason"] = json!(reason);
+        record
+    }
+}
+
 fn audit(event: Event) -> Value {
     match event {
         Event::Overflow => json!({"event": "queue_overflow", "coverage": "incomplete"}),
-        Event::Open { pid, file } => {
-            let path = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok();
-            let mut record = json!({
-                "event": "open_exec",
-                "pid": pid,
-                "path_hint": path.as_ref().map(|p| p.to_string_lossy()),
-            });
-            match measure(&file) {
-                Ok(hash) => record["sha256"] = json!(hex::encode(hash)),
-                Err(err) => record["measurement_error"] = json!(err.to_string()),
-            }
-            record
-        }
+        Event::Open { pid, file } => Execution::capture(pid, &file).record("open_exec"),
     }
 }
 
@@ -151,6 +178,44 @@ mod tests {
         });
         assert!(record["measurement_error"].is_string());
         assert!(record.get("sha256").is_none());
+        let failed =
+            Execution::capture(15, &File::open(".").unwrap()).decision(false, "measurement_failed");
+        assert_eq!(failed.get("sha256"), Some(&Value::Null));
+        assert_eq!(failed["measurement_error"], record["measurement_error"]);
+        assert_eq!(failed["path_hint"], record["path_hint"]);
+    }
+
+    #[test]
+    fn decisions_keep_the_observed_path_and_digest_after_close() {
+        let file = File::open(std::env::current_exe().unwrap()).unwrap();
+        let execution = Execution::capture(42, &file);
+        let observed = audit(Event::Open { pid: 42, file });
+        assert_eq!(
+            observed["path_hint"],
+            std::env::current_exe().unwrap().to_string_lossy().as_ref()
+        );
+        for (allow, reason) in [(true, "local_exception"), (false, "blocked")] {
+            let decision = execution.decision(allow, reason);
+            for key in ["pid", "path_hint", "sha256"] {
+                assert_eq!(decision[key], observed[key]);
+            }
+            assert_eq!(decision["event"], "decision");
+            assert_eq!(decision["allow"], allow);
+            assert_eq!(decision["reason"], reason);
+        }
+    }
+
+    #[test]
+    fn unavailable_path_is_explicitly_null() {
+        let execution = Execution {
+            pid: 42,
+            path_hint: None,
+            digest: Ok([0; 32]),
+        };
+        let record = execution.decision(true, "approved");
+        assert_eq!(record.get("path_hint"), Some(&Value::Null));
+        assert_eq!(record["allow"], true);
+        assert!(record["sha256"].is_string());
     }
 
     #[test]

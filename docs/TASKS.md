@@ -29,6 +29,7 @@ Exit when a changed binary loses approval and an untrusted signer cannot be appr
 ## M3 — Enforce lockdown in a VM
 
 - [x] Implement permission responses, bounded workers and descriptor cleanup. Exercise allow and deny in QEMU.
+- [x] Share executable path hints and measurement diagnostics across monitor, standalone and lockdown logs. Verify JSON fields in unit tests.
 - [x] Add systemd installation, reboot and explicit consent checks, policy preflight and recovery instructions.
 - [x] Consolidate prompts under standalone and gate unsigned prompts and saved account grants with `require_trusted_publisher`.
 - [x] Default the service to guarded standalone with a desktop readiness probe and separate account hash grants.

@@ -6,6 +6,8 @@ Record user-visible changes here as they land. Move unreleased entries under a v
 
 ### Changed
 
+- Standalone and lockdown decision logs include the same `path_hint` as monitor and report `measurement_error` when hashing fails.
+
 - Standalone handles all prompts. Replace `sinterd interactive` with `sinterd standalone` and enable [publisher verification for approvals](ENFORCEMENT.md#client-settings) to preserve the old behavior. The retired command exits with migration instructions.
 - `sinterd run` reads the configured mode. Compiler output tracking is now an option on foreground lockdown. The previous `developer` command remains an alias.
 

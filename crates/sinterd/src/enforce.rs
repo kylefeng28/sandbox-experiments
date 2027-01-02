@@ -1,10 +1,9 @@
 use crate::{
-    boot,
+    Execution, boot,
     builds::Builds,
     dialog::{self, Answer},
     rules::{Hash, Rules},
 };
-use serde_json::json;
 use sinter_fanotify::{Enforcer, Monitor, PermissionEvent};
 use sinter_measure::measure;
 use sinter_policy::{Decision, Mode, Request, evaluate_with_compilers};
@@ -246,19 +245,17 @@ pub fn run(path: &Path, rules: Rules, client: Client, policy: Policy) -> io::Res
                 let Ok((pid, file)) = recv.lock().unwrap().recv() else {
                     return;
                 };
-                let digest = measure(&file).ok();
-                let (allow, reason) = digest
-                    .map(|d| state.decide(&file, pid, d))
+                let execution = Execution::capture(pid, &file);
+                let (allow, reason) = execution
+                    .digest
+                    .as_ref()
+                    .map(|&d| state.decide(&file, pid, d))
                     .unwrap_or((false, "measurement_failed"));
                 if let Err(e) = group.respond(file, allow) {
                     eprintln!("sinterd: response failed: {e}");
                     std::process::exit(1);
                 }
-                let _ = writeln!(
-                    io::stdout(),
-                    "{}",
-                    json!({"event":"decision","pid":pid,"sha256":digest.map(hex::encode),"allow":allow,"reason":reason})
-                );
+                let _ = writeln!(io::stdout(), "{}", execution.decision(allow, reason));
             }
         });
     }
