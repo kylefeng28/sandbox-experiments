@@ -1,35 +1,56 @@
-# Linux desktop executable enrollment
+# linux-tcc
 
-This prototype signs a local inventory of package-owned executables and checks it on demand. It leaves package files, repository settings and execution permissions untouched. See [the design](DESIGN.md) for trust boundaries and the proposed enforcement model.
+Sign a local inventory of Linux executables and audit it on demand. No files are modified in place and no program is blocked. See [the design](DESIGN.md) for the evidence model, limitations and proposed enforcement stages.
 
-**Decide whether to trust the installed package database before enabling automation.** The machine signs its own observations. A locally installed, unsigned .deb or .rpm can qualify. A successful check does not establish publisher identity or make a compromised installation safe. Start on a known-good system. No program is blocked.
+## Install and try it
 
-## Try a personal inventory
-
-Use Python 3.10+, the OpenSSL 3+ CLI and the host package manager with its standard database paths. Run from this checkout without sudo. Keep the state under a private, trusted parent.
+Use Python 3.10+, uv, OpenSSL 3+ and the native package manager. For development, install from the checkout with an editable link.
 
 ```sh
-state="$HOME/.local/state/linux-tcc"
-mkdir -p "$HOME/.local/state"
-python3 -I enroll.py --state "$state" init
-python3 -I enroll.py --state "$state" enroll
-python3 -I enroll.py --state "$state" verify
+uv tool install --editable .
+linux-tcc init
+linux-tcc enroll coreutils
+linux-tcc verify /usr/bin/ls
+linux-tcc verify -v /usr/bin/ls /usr/bin/cat
+linux-tcc verify --group base
 ```
 
-If more than one backend is present, specify `init --manager dpkg`, `init --manager rpm` or `init --manager pacman`. Use one state directory per backend. A personal inventory is writable by your account and scans only accessible files. System enrollment also requires root-owned executable files.
+If several backends are installed, pass `init --manager pacman`, `--manager dpkg` or `--manager rpm`. Use the exact package names from `linux-tcc status`, including architecture suffixes such as coreutils.x86_64. Run `linux-tcc enroll` without package names for prioritized group review. Use y for a group, p to pick names, Enter to skip or q to finish. Add `--yes` to accept selected packages without prompting.
+
+A user inventory lives under `$XDG_STATE_HOME/linux-tcc` (default `~/.local/state/linux-tcc`). Root uses `/var/lib/linux-tcc`. Override with `linux-tcc --state /trusted/private/directory COMMAND`. Keep one inventory per backend. Old inventories load as Level 2. A personal inventory trusts your own account. Root enrollment requires root-owned files. Keep all signing keys private.
+
+## Choose the evidence
+
+| Level | Example | What is checked |
+| --- | --- | --- |
+| 1 | `linux-tcc enroll --manual ./build/myapp` | Explicit approval of an executable path, SHA-256, owner, group and mode. Reapprove after rebuilding. Remove with `linux-tcc exclude ./build/myapp`. |
+| 2 | `linux-tcc enroll --local coreutils` | Package database digest and signed local SHA-256. Locally installed unsigned packages can qualify. |
+| 3 | `linux-tcc enroll --strict coreutils` | Exact authenticated archive, executable set, SHA-256 of each executable and local checks. |
+
+By default, enrollment and sync try Level 3 from local caches and clearly report a Level 2 fallback when evidence is unavailable. Invalid signatures or mismatched contents fail the check. Automatic Level 2 Arch enrollment also requires recorded PGP validation. Explicit strict enrollment pins strict updates for that package until a successful explicit local re-enrollment. Start from a known-good installation.
+
+To obtain missing packages, run `linux-tcc enroll --strict --download coreutils` or `linux-tcc verify --strict --download /usr/bin/ls`. Downloads are opt-in, retained under the state directory's archives folder, and limited to versions available from configured repositories. Supply `--archives DIR` for a trusted directory containing exact native filenames and any adjacent signatures. Repeat that option when verifying. All commands also search standard package caches.
+
+* Arch requires pacman-key and bsdtar. Downloads use curl over HTTPS and need the matching .sig.
+* Debian and Ubuntu require dpkg-deb, gpgv, a distribution archive keyring, current APT InRelease and Packages lists and apt-helper. Refresh stale indexes with your normal APT workflow. Downloads use apt-get download.
+* RPM requires rpmkeys, rpm and bsdtar with RPM support. Fetching requires dnf download. An archive with only digest evidence fails strict verification.
+
+## Read a verification result
+
+`verify` checks the local signature first. Give it paths, package names or repeated `--group` options for base, shells, login, desktop, tools or other. Groups cover enrolled packages only. Use exact recorded paths, since symlink aliases are not automatically trusted. No arguments audits all enrolled records and checks inventory drift. Any failed target produces a nonzero exit.
+
+The displayed trust level records enrollment. Distro signing describes the current check. The exact base64 signature covers the entire canonical inventory and is printed once per invocation. Verbose output adds diagnostic commands and the detached Arch signature when reverified. An explicit `verify --strict` requires fresh archive verification even for a Level 2 record, without changing its enrollment. Default verification also requires fresh archive evidence for Level 3 records. Use `verify --local` to intentionally skip archive checks. Manual exceptions pass only in the default mode.
 
 ## Install system-wide
 
-Review the script and units first. The following commands assume systemd and a trusted root-owned /usr/local. Use a root-owned copy for privileged runs.
+Use a reviewed, non-editable installation owned by root. The service expects /usr/local/bin/linux-tcc and cannot access home directories. Run these commands with a trusted system uv and Python.
 
 ```sh
-sudo install -D -m 0755 enroll.py /usr/local/lib/linux-tcc/enroll.py
-sudo /usr/bin/python3 -I /usr/local/lib/linux-tcc/enroll.py init
-sudo /usr/bin/python3 -I /usr/local/lib/linux-tcc/enroll.py enroll
-sudo /usr/bin/python3 -I /usr/local/lib/linux-tcc/enroll.py verify
+sudo env UV_TOOL_DIR=/usr/local/lib/linux-tcc-tools UV_TOOL_BIN_DIR=/usr/local/bin uv tool install --python /usr/bin/python3 .
+sudo /usr/local/bin/linux-tcc init
+sudo /usr/local/bin/linux-tcc enroll
+sudo /usr/local/bin/linux-tcc verify
 ```
-
-Initialization creates a key pair and records the installed versions without approving any packages. Review starts with base utilities, then shells, login managers, desktops, tools and the remainder. Use y for the group, p for a space-separated subset, Enter to skip or q to keep earlier choices and finish. Use the exact identifiers printed by `status`, including architecture suffixes where present.
 
 To opt into automatic signing of new packages and updates to approved packages, install the timer after reviewing the baseline.
 
@@ -59,4 +80,4 @@ Stop automatic enrollment with `sudo systemctl disable --now linux-tcc.timer` an
 
 ## Tests
 
-Run `python3 -B -m unittest discover -s tests`. Expected negative tests print digest and signature errors. Before deployment, exercise each target distro in a disposable VM. Start with a small approved package, install a second one, upgrade and remove it, and check status and verify after each timer run. Check the journal for read restrictions or missing metadata. Test local packages separately.
+Run `uv run python -m unittest discover -s tests`. Expected negative tests print digest and signature errors. Before deployment, exercise each target distro in a disposable VM. Start with a small approved package, install a second one, upgrade and remove it, and check status and verify after each timer run. Check the journal for read restrictions or missing metadata. Test local packages separately.
