@@ -71,7 +71,7 @@ def candidates(manager, name, versions):
             yield os.fsdecode(path), digest.decode()
 
 
-def measure(path, expected):
+def measure(path, expected=None):
     """Never execute candidates or follow final symlinks."""
     if not path.startswith("/") or ".." in Path(path).parts:
         raise ValueError("unsafe path")
@@ -87,9 +87,9 @@ def measure(path, expected):
         return None
     if before.st_mode & 0o022 or (os.geteuid() == 0 and before.st_uid != 0):
         raise ValueError("unsafe owner or write permissions")
-    if not re.fullmatch("[0-9a-f]{32}|[0-9a-f]{64}|[0-9a-f]{128}", expected):
+    if expected is not None and not re.fullmatch("[0-9a-f]{32}|[0-9a-f]{64}|[0-9a-f]{128}", expected):
         raise ValueError("missing or unsupported package digest")
-    algorithm = {32: "md5", 64: "sha256", 128: "sha512"}[len(expected)]
+    algorithm = {32: "md5", 64: "sha256", 128: "sha512"}[len(expected)] if expected else "sha256"
     check = hashlib.new(algorithm, usedforsecurity=False)
     sha = check if algorithm == "sha256" else hashlib.sha256()
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
@@ -102,7 +102,7 @@ def measure(path, expected):
         after = os.fstat(f.fileno())
         if before.st_ctime_ns != after.st_ctime_ns or not os.path.samestat(after, os.lstat(path)):
             raise ValueError("file changed")
-    if check.hexdigest() != expected:
+    if expected is not None and check.hexdigest() != expected:
         raise ValueError("package digest mismatch")
     return dict(path=path, sha256=sha.hexdigest(), package_digest=expected,
                 uid=before.st_uid, gid=before.st_gid, mode=stat.S_IMODE(before.st_mode))
